@@ -247,15 +247,18 @@ class ChService:
             )
 
         # Pass 1: try iXBRL (fast, free — not cached)
+        ixbrl_error = None
         try:
             html   = self._ep.document_html(fil.document_id)
             result = self._build_filing_financials(n, profile.name, fil, html)
             result.download_url = s3_url
             return result
-        except Exception:
-            pass
+        except Exception as e:
+            ixbrl_error = str(e)
+            print(f"[ch] iXBRL pass failed for {transaction_id}: {e}")
 
         # Pass 2: PDF + LLM
+        llm_error = None
         if self._pdf_extractor:
             try:
                 pdf_bytes = self._ep.document_pdf(fil.document_id)
@@ -263,15 +266,20 @@ class ChService:
                 result    = self._build_from_llm(n, profile.name, fil, s3_url, extracted)
                 cache.store(transaction_id, "companies_house", n, fil.period_end or "", result.model_dump())
                 return result
-            except Exception:
-                pass
+            except Exception as e:
+                llm_error = str(e)
+                print(f"[ch] LLM pass failed for {transaction_id}: {e}")
+        else:
+            llm_error = "LLM extractor not initialised (check GCP_CREDENTIALS_JSON / LLM_PROVIDER env vars)"
+            print(f"[ch] {llm_error}")
 
+        note = f"iXBRL: {ixbrl_error} | LLM: {llm_error}"
         return ChFilingFinancials(
             company_number=n, company_name=profile.name,
             transaction_id=transaction_id, period_end=fil.period_end or "",
             filed_date=fil.filed_date, form=fil.form,
             download_url=s3_url, view_url=fil.view_url,
-            parse_note="PDF-only filing — structured data unavailable. Use download_url to access the original document.",
+            parse_note=note,
         )
 
     def get_latest_financials(self, number: str) -> ChFilingFinancials | None:
