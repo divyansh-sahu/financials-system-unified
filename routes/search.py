@@ -1,7 +1,7 @@
 import asyncio
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
-from core.router import normalise_search_result
+from core.router import normalise_search_result, parse_id
 from core.models import SearchResult
 from edgar.service import EdgarService
 from ch.service import ChService
@@ -18,6 +18,22 @@ async def search(
     limit: int = Query(10, ge=1, le=40),
 ):
     """Search across both SEC Edgar and Companies House simultaneously."""
+    q = q.strip()
+
+    # Direct lookup when query is a prefixed or bare company ID
+    low = q.lower()
+    if low.startswith(("sec-", "chs-", "ch-")) or q.isdigit() or (len(q) <= 8 and q.isalnum()):
+        try:
+            src, raw_id = parse_id(q)
+            if src == "edgar":
+                profile = await run_in_threadpool(_edgar_svc.get_company_profile, raw_id)
+            else:
+                profile = await run_in_threadpool(_ch_svc.get_company, raw_id)
+            d = profile if isinstance(profile, dict) else profile.model_dump()
+            return [normalise_search_result(d, src)]
+        except Exception:
+            pass  # fall through to text search
+
     edgar_results, ch_results = await asyncio.gather(
         run_in_threadpool(_edgar_svc.search, q, limit),
         run_in_threadpool(_ch_svc.search, q, limit),

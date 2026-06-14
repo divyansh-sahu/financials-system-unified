@@ -75,15 +75,17 @@ def normalise_search_result(result: dict, source: str) -> dict:
         }
     # companies_house
     raw_id = result.get("id") or result.get("company_number", "")
+    # Support both raw CH API shape (accounts.last_accounts) and CompanyProfile model_dump (last_accounts)
     accounts = result.get("accounts") or {}
-    last = accounts.get("last_accounts") or {}
+    last = accounts.get("last_accounts") or result.get("last_accounts") or {}
+    made_up_to = last.get("made_up_to") or last.get("period_end_on")
     return {
         "id":                     f"chs-{raw_id}",
         "name":                   result.get("name") or result.get("company_name", ""),
         "source":                 "companies_house",
         "location":               _ch_location(result),
         "entity_type":            map_ch_entity_type(result.get("entity_type")),
-        "latest_financial_report": last.get("made_up_to"),
+        "latest_financial_report": made_up_to,
     }
 
 
