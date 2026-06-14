@@ -137,6 +137,60 @@ def build_snapshot(html: str) -> tuple[dict[str, float], str, str]:
     return snapshot, period_end or "", currency
 
 
+def build_full_snapshot(html: str) -> tuple[dict[str, dict[str, float]], str, str]:
+    """
+    Parse iXBRL and return ALL numeric tags grouped by year.
+    Returns (years, period_end, currency) where years = {"2025": {tag: value}, "2024": {...}}.
+    Includes both current and prior year comparatives.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        soup = BeautifulSoup(html, "lxml")
+
+    contexts   = _parse_contexts(soup)
+    units      = _parse_units(soup)
+    period_end = _pick_period_end(contexts)
+
+    years: dict[str, dict[str, float]] = {}
+    currency_counts: dict[str, int] = {}
+
+    for el in soup.find_all(re.compile(r"(?i)ix:nonfraction")):
+        name = el.get("name", "")
+        if not name:
+            continue
+        local    = _local(name)
+        ctx_ref  = el.get("contextref") or el.get("contextRef")
+        unit_ref = el.get("unitref") or el.get("unitRef")
+        ctx      = contexts.get(ctx_ref, {})
+        unit     = units.get(unit_ref, "")
+
+        if unit and unit.lower() in ("shares", "pure", "1"):
+            continue
+
+        val = _parse_value(el)
+        if val is None:
+            continue
+
+        period = ctx.get("end") or ctx.get("instant") or ""
+        year   = period[:4] if len(period) >= 4 else ""
+        if not year:
+            continue
+
+        if unit:
+            currency_counts[unit] = currency_counts.get(unit, 0) + 1
+
+        if year not in years:
+            years[year] = {}
+        if local not in years[year]:
+            years[year][local] = val
+
+    currency = "GBP"
+    if currency_counts:
+        currency = max(currency_counts, key=currency_counts.get)
+
+    return years, period_end or "", currency
+
+
 def detect_filing_standard(html: str) -> str:
     """Returns one of: 'IFRS', 'FRS-101', 'FRS-102', 'UK-GAAP'."""
     low = html[:8000].lower()

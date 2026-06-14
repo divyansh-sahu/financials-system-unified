@@ -30,6 +30,35 @@ async def get_filing_financials(company_id: str, report_id: str):
     return normalise_financials(data, src)
 
 
+@router.get("/filing/{company_id}/{report_id}/raw", tags=["1. Unified"])
+async def get_raw_filing(company_id: str, report_id: str):
+    """All financial tags from the filing grouped by year — current + prior year comparatives."""
+    src, raw_id = parse_id(company_id)
+
+    try:
+        if src == "edgar":
+            result = await run_in_threadpool(_edgar_svc.get_raw_by_year, raw_id, report_id)
+        else:
+            result = await run_in_threadpool(_ch_svc.get_raw_filing, raw_id, report_id)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    if result is None:
+        raise HTTPException(status_code=404, detail="Filing not found")
+
+    src_id = f"sec-{result['cik']}" if src == "edgar" else f"chs-{result['company_number']}"
+    return {
+        "company_id":   src_id,
+        "source":       "edgar" if src == "edgar" else "companies_house",
+        "report_id":    report_id,
+        "period_end":   result.get("period_end", ""),
+        "filed_date":   result.get("filed_date", ""),
+        "form":         result.get("form", ""),
+        "currency":     result.get("currency", ""),
+        "years":        result.get("years", {}),
+    }
+
+
 @router.get("/filing/{company_id}/{report_id}/download", tags=["1. Unified"])
 async def download_filing(company_id: str, report_id: str):
     """Returns a direct link to the filing document (PDF for CH, HTML for Edgar)."""

@@ -340,6 +340,44 @@ class EdgarService:
             "tags":         tags,
         }
 
+    def get_raw_by_year(self, cik: str, accession_id: str) -> dict:
+        """All XBRL tags grouped by year — current + prior year comparatives."""
+        accn  = normalise_accn(accession_id)
+        raw   = self._ep.company_facts(cik)
+        facts = raw.get("facts", {})
+        meta  = self._ep.filing_meta(cik, accn)
+
+        years: dict[str, dict[str, float]] = {}
+        all_items = (
+            list(facts.get("us-gaap",   {}).items()) +
+            list(facts.get("ifrs-full", {}).items())
+        )
+        for tag, entry in all_items:
+            for unit, recs in entry.get("units", {}).items():
+                if unit.lower() in ("shares", "pure"):
+                    continue
+                for r in recs:
+                    if r.get("accn") != accn:
+                        continue
+                    period = r.get("end") or r.get("instant") or ""
+                    year   = period[:4] if len(period) >= 4 else ""
+                    if not year:
+                        continue
+                    if year not in years:
+                        years[year] = {}
+                    if tag not in years[year]:
+                        years[year][tag] = r.get("val")
+
+        return {
+            "cik":          cik,
+            "accession_id": accn,
+            "period_end":   meta.get("period", ""),
+            "filed_date":   meta.get("filed", ""),
+            "form":         meta.get("form", ""),
+            "currency":     "USD",
+            "years":        years,
+        }
+
     def get_snapshot(self, cik: str, accession_id: str) -> dict:
         """XBRL tags after applying our period + form filters — one value per tag."""
         accn       = normalise_accn(accession_id)
