@@ -201,19 +201,10 @@ class EdgarService:
 
     def get_filing_financials(self, cik: str, accession_id: str) -> FilingFinancials:
         """CIK + accession_id → financials for that one exact filing."""
-        from . import cache as _cache
-
-        accn = normalise_accn(accession_id)
-
-        cached = _cache.get(accn)
-        if cached:
-            return FilingFinancials(**cached)
-
+        accn   = normalise_accn(accession_id)
         raw    = self._ep.company_facts(cik)
         meta   = self._ep.filing_meta(cik, accn)
-        result = self._build_one_filing(cik, accn, meta, raw.get("facts", {}), raw.get("entityName", ""))
-        _cache.store(accn, cik, result.period_end or "", result.model_dump())
-        return result
+        return self._build_one_filing(cik, accn, meta, raw.get("facts", {}), raw.get("entityName", ""))
 
     def get_all_financials(self, cik: str) -> list[FilingFinancials]:
         """
