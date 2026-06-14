@@ -222,4 +222,5 @@ def normalise_financials(data: dict, source: str) -> dict:
         "income_statement":  data.get("income_statement"),
         "balance_sheet":     data.get("balance_sheet"),
         "cash_flow":         data.get("cash_flow"),
+        **({"parse_note": data["parse_note"]} if data.get("parse_note") else {}),
     }
