@@ -4,13 +4,27 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# Write GCP credentials JSON to a temp file if provided as env var
+print("[startup] ENV keys present:", [k for k in os.environ if k in {
+    "CH_API_KEY", "SUPABASE_URL", "SUPABASE_SERVICE_KEY",
+    "LLM_PROVIDER", "LLM_MODEL", "GOOGLE_CLOUD_PROJECT",
+    "GOOGLE_CLOUD_LOCATION", "GCP_CREDENTIALS_JSON", "GOOGLE_APPLICATION_CREDENTIALS"
+}])
+
 _gcp_json = os.environ.get("GCP_CREDENTIALS_JSON")
-if _gcp_json and not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+_existing_creds = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+print(f"[startup] GCP_CREDENTIALS_JSON present: {bool(_gcp_json)}, length: {len(_gcp_json) if _gcp_json else 0}")
+print(f"[startup] GOOGLE_APPLICATION_CREDENTIALS: {_existing_creds!r}")
+
+if _gcp_json and not _existing_creds:
     _tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json", mode="w")
     _tmp.write(_gcp_json)
     _tmp.close()
     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = _tmp.name
+    print(f"[startup] Wrote GCP credentials to tempfile: {_tmp.name}")
+elif _gcp_json and _existing_creds:
+    print(f"[startup] WARNING: GOOGLE_APPLICATION_CREDENTIALS already set to {_existing_creds!r} — skipping tempfile write")
+else:
+    print("[startup] WARNING: GCP_CREDENTIALS_JSON not set — LLM extraction will fail")
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
