@@ -13,7 +13,7 @@ from models.ch import (
 )
 from .client    import ChClient
 from .endpoints import ChEndpoints
-from .ixbrl     import build_snapshot, detect_filing_standard
+from .ixbrl     import build_snapshot, build_full_snapshot, detect_filing_standard
 from .extractor import ChExtractor
 from llm.extractor import PdfFinancialExtractor
 import builder
@@ -281,6 +281,25 @@ class ChService:
             download_url=s3_url, view_url=fil.view_url,
             parse_note=note,
         )
+
+    def get_raw_filing(self, number: str, transaction_id: str) -> dict | None:
+        """All iXBRL tags for a filing grouped by year — current + prior year comparatives."""
+        n       = _normalise_number(number)
+        filings = self.get_accounts_filings(n)
+        fil     = next((f for f in filings if f.transaction_id == transaction_id), None)
+        if not fil or not fil.document_id:
+            return None
+        html = self._ep.document_html(fil.document_id)
+        years, period_end, currency = build_full_snapshot(html)
+        return {
+            "company_number": n,
+            "transaction_id": transaction_id,
+            "period_end":     period_end,
+            "filed_date":     fil.filed_date,
+            "form":           fil.form,
+            "currency":       currency,
+            "years":          years,
+        }
 
     def get_latest_financials(self, number: str) -> ChFilingFinancials | None:
         results = self.get_financials(number, max_filings=1)
