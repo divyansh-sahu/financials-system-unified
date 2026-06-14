@@ -46,8 +46,11 @@ async def get_financials(company_id: str):
     for f in filings:
         d = f if isinstance(f, dict) else f.model_dump()
         item = normalise_filing(d, src, raw_id)
-        item["download_url"] = None
+        # Strip download_url — S3 URLs expire; call /filing/{id}/{report_id}/download for a fresh one
+        item.pop("download_url", None)
         if src == "companies_house":
             item["view_url"] = f"https://find-and-update.company-information.service.gov.uk/company/{raw_id}/filing-history"
+        elif not item.get("view_url"):
+            item.pop("view_url", None)
         results.append(item)
     return results
