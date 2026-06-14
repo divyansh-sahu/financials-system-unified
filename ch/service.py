@@ -257,19 +257,7 @@ class ChService:
                 parse_note="No document available for this filing.",
             )
 
-        # Pass 1: try iXBRL (fast, free — not cached)
-        ixbrl_error = None
-        try:
-            html   = self._ep.document_html(fil.document_id)
-            result = self._build_filing_financials(n, profile.name, fil, html)
-            result.download_url = s3_url
-            return result
-        except Exception as e:
-            ixbrl_error = str(e)
-            print(f"[ch] iXBRL pass failed for {transaction_id}: {e}")
-
-        # Pass 2: PDF + LLM
-        llm_error = None
+        # LLM extraction (PDF + Gemini)
         if self._pdf_extractor:
             try:
                 pdf_bytes = self._ep.document_pdf(fil.document_id)
@@ -278,19 +266,21 @@ class ChService:
                 cache.store(transaction_id, "companies_house", n, fil.period_end or "", result.model_dump())
                 return result
             except Exception as e:
-                llm_error = str(e)
-                print(f"[ch] LLM pass failed for {transaction_id}: {e}")
-        else:
-            llm_error = "LLM extractor not initialised (check GCP_CREDENTIALS_JSON / LLM_PROVIDER env vars)"
-            print(f"[ch] {llm_error}")
+                print(f"[ch] LLM failed for {transaction_id}: {e}")
+                return ChFilingFinancials(
+                    company_number=n, company_name=profile.name,
+                    transaction_id=transaction_id, period_end=fil.period_end or "",
+                    filed_date=fil.filed_date, form=fil.form,
+                    download_url=s3_url, view_url=fil.view_url,
+                    parse_note=f"LLM extraction failed: {e}",
+                )
 
-        note = f"iXBRL: {ixbrl_error} | LLM: {llm_error}"
         return ChFilingFinancials(
             company_number=n, company_name=profile.name,
             transaction_id=transaction_id, period_end=fil.period_end or "",
             filed_date=fil.filed_date, form=fil.form,
             download_url=s3_url, view_url=fil.view_url,
-            parse_note=note,
+            parse_note="LLM extractor not initialised — check GCP_CREDENTIALS_JSON env var.",
         )
 
     def get_raw_filing(self, number: str, transaction_id: str) -> dict | None:
