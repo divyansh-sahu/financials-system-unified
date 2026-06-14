@@ -117,6 +117,16 @@ class ChService:
         raw      = self._ep.search(query, items_per_page=limit)
         profiles = []
         for item in raw.get("items", []):
+            accts_raw = item.get("accounts")
+            accounts  = None
+            if accts_raw:
+                last = accts_raw.get("last_accounts", {})
+                accounts = AccountsInfo(
+                    next_due=accts_raw.get("next_due"),
+                    last_accounts=last if last else None,
+                    accounting_reference_date=accts_raw.get("accounting_reference_date"),
+                    overdue=accts_raw.get("overdue"),
+                )
             profiles.append(CompanyProfile(
                 id=item.get("company_number", ""),
                 source="companies_house",
@@ -127,6 +137,7 @@ class ChService:
                 date_of_cessation=item.get("date_of_cessation"),
                 registered_address=_reg_addr(item.get("registered_office_address")),
                 sic_codes=item.get("sic_codes", []),
+                accounts=accounts,
             ))
         return profiles
 
