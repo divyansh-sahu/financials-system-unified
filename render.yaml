@@ -1,21 +1,8 @@
 services:
   - type: web
-    name: edgar-financials-api
+    name: financials-api
     runtime: docker
-    rootDir: edgar financials
-    plan: starter
-    healthCheckPath: /health
-    envVars:
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_SERVICE_KEY
-        sync: false
-
-  - type: web
-    name: ch-financials-api
-    runtime: docker
-    rootDir: companies house
-    plan: starter
+    plan: free
     healthCheckPath: /health
     envVars:
       - key: CH_API_KEY
@@ -33,16 +20,4 @@ services:
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_KEY
-        sync: false
-
-  - type: web
-    name: unified-financials-api
-    runtime: docker
-    rootDir: unified api
-    plan: starter
-    healthCheckPath: /health
-    envVars:
-      - key: EDGAR_API_URL
-        sync: false
-      - key: CH_API_URL
         sync: false
