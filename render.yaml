@@ -1,0 +1,48 @@
+services:
+  - type: web
+    name: edgar-financials-api
+    runtime: docker
+    rootDir: edgar financials
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+
+  - type: web
+    name: ch-financials-api
+    runtime: docker
+    rootDir: companies house
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: CH_API_KEY
+        sync: false
+      - key: LLM_PROVIDER
+        value: google
+      - key: LLM_MODEL
+        value: gemini-2.5-flash-lite
+      - key: GOOGLE_CLOUD_PROJECT
+        sync: false
+      - key: GOOGLE_CLOUD_LOCATION
+        sync: false
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /app/gcp-credentials.json
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+
+  - type: web
+    name: unified-financials-api
+    runtime: docker
+    rootDir: unified api
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: EDGAR_API_URL
+        sync: false
+      - key: CH_API_URL
+        sync: false

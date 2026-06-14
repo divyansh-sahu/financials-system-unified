@@ -1,0 +1,53 @@
+services:
+  edgar-financials:
+    build: "./edgar financials"
+    ports:
+      - "8020:8020"
+    environment:
+      PORT: "8020"
+      SUPABASE_URL: "${SUPABASE_URL}"
+      SUPABASE_SERVICE_KEY: "${SUPABASE_SERVICE_KEY}"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8020/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  ch-financials:
+    build: "./companies house"
+    ports:
+      - "8010:8010"
+    environment:
+      PORT: "8010"
+      CH_API_KEY: "${CH_API_KEY}"
+      LLM_PROVIDER: "${LLM_PROVIDER}"
+      LLM_MODEL: "${LLM_MODEL}"
+      GOOGLE_CLOUD_PROJECT: "${GOOGLE_CLOUD_PROJECT}"
+      GOOGLE_CLOUD_LOCATION: "${GOOGLE_CLOUD_LOCATION}"
+      GOOGLE_APPLICATION_CREDENTIALS: "/app/gcp-credentials.json"
+      SUPABASE_URL: "${SUPABASE_URL}"
+      SUPABASE_SERVICE_KEY: "${SUPABASE_SERVICE_KEY}"
+    volumes:
+      - "./gcp-credentials.json:/app/gcp-credentials.json:ro"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8010/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  unified-api:
+    build: "./unified api"
+    ports:
+      - "8000:8000"
+    environment:
+      PORT: "8000"
+      EDGAR_API_URL: "http://edgar-financials:8020"
+      CH_API_URL: "http://ch-financials:8010"
+    depends_on:
+      edgar-financials:
+        condition: service_healthy
+      ch-financials:
+        condition: service_healthy
+    restart: unless-stopped

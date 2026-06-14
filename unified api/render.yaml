@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: unified-financials-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: EDGAR_API_URL
+        sync: false
+      - key: CH_API_URL
+        sync: false
