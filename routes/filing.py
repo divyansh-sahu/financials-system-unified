@@ -1,0 +1,63 @@
+from fastapi import APIRouter, HTTPException
+from fastapi.concurrency import run_in_threadpool
+from core.router import parse_id, normalise_financials
+from edgar.service import EdgarService
+from ch.service import ChService
+
+router = APIRouter()
+
+_edgar_svc = EdgarService()
+_ch_svc    = ChService()
+
+
+@router.get("/filing/{company_id}/{report_id}", tags=["1. Unified"])
+async def get_filing_financials(company_id: str, report_id: str):
+    """Structured financials for one filing — income statement, balance sheet, cash flow."""
+    src, raw_id = parse_id(company_id)
+
+    try:
+        if src == "edgar":
+            result = await run_in_threadpool(_edgar_svc.get_filing_financials, raw_id, report_id)
+        else:
+            result = await run_in_threadpool(_ch_svc.get_filing_financials, raw_id, report_id)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    if result is None:
+        raise HTTPException(status_code=404, detail="Filing not found")
+
+    data = result if isinstance(result, dict) else result.model_dump()
+    return normalise_financials(data, src)
+
+
+@router.get("/filing/{company_id}/{report_id}/download", tags=["1. Unified"])
+async def download_filing(company_id: str, report_id: str):
+    """Returns a direct link to the filing document (PDF for CH, HTML for Edgar)."""
+    src, raw_id = parse_id(company_id)
+
+    try:
+        if src == "edgar":
+            url = await run_in_threadpool(_edgar_svc.get_document_url, raw_id, report_id, "html")
+        else:
+            url = await run_in_threadpool(_ch_svc.get_document_url, raw_id, report_id, "pdf")
+            if not url:
+                url = await run_in_threadpool(_ch_svc.get_document_url, raw_id, report_id, "html")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    if not url:
+        raise HTTPException(status_code=404, detail="No document available for this filing")
+    return {"download_url": url}
+
+
+@router.get("/filing/{company_id}/{report_id}/view", tags=["1. Unified"])
+async def view_filing(company_id: str, report_id: str):
+    """Returns a link to view the filing online."""
+    src, raw_id = parse_id(company_id)
+
+    if src == "edgar":
+        url = _edgar_svc.get_viewer_url(raw_id, report_id)
+    else:
+        url = f"https://find-and-update.company-information.service.gov.uk/company/{raw_id}/filing-history"
+
+    return {"view_url": url}
