@@ -44,7 +44,10 @@ async def get_raw_filing(company_id: str, report_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
     if result is None:
-        raise HTTPException(status_code=404, detail="Filing not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Raw tags unavailable — this is a PDF-only filing with no iXBRL data and no cached LLM extraction. Call /filing/{id}/{report_id} first to trigger extraction, then retry.",
+        )
 
     src_id = f"sec-{result['cik']}" if src == "edgar" else f"chs-{result['company_number']}"
     return {
@@ -55,6 +58,7 @@ async def get_raw_filing(company_id: str, report_id: str):
         "filed_date":   result.get("filed_date", ""),
         "form":         result.get("form", ""),
         "currency":     result.get("currency", ""),
+        "extraction":   result.get("source", ""),
         "years":        result.get("years", {}),
     }
 

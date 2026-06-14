@@ -294,23 +294,57 @@ class ChService:
         )
 
     def get_raw_filing(self, number: str, transaction_id: str) -> dict | None:
-        """All iXBRL tags for a filing grouped by year — current + prior year comparatives."""
+        """All tags grouped by year. Uses iXBRL if available, falls back to LLM cache."""
+        import cache
+
         n       = _normalise_number(number)
         filings = self.get_accounts_filings(n)
         fil     = next((f for f in filings if f.transaction_id == transaction_id), None)
-        if not fil or not fil.document_id:
+        if not fil:
             return None
-        html = self._ep.document_html(fil.document_id)
-        years, period_end, currency = build_full_snapshot(html)
-        return {
-            "company_number": n,
-            "transaction_id": transaction_id,
-            "period_end":     period_end,
-            "filed_date":     fil.filed_date,
-            "form":           fil.form,
-            "currency":       currency,
-            "years":          years,
-        }
+
+        # Try iXBRL first (free, fast)
+        if fil.document_id:
+            try:
+                html = self._ep.document_html(fil.document_id)
+                years, period_end, currency = build_full_snapshot(html)
+                return {
+                    "company_number": n,
+                    "transaction_id": transaction_id,
+                    "period_end":     period_end,
+                    "filed_date":     fil.filed_date,
+                    "form":           fil.form,
+                    "currency":       currency,
+                    "source":         "ixbrl",
+                    "years":          years,
+                }
+            except Exception as e:
+                print(f"[ch/raw] iXBRL failed for {transaction_id}: {e}")
+
+        # Fall back to LLM cache — don't re-hit the API if we already extracted this
+        cached = cache.get(transaction_id)
+        if cached:
+            period_end = cached.get("period_end") or fil.period_end or ""
+            year = period_end[:4] if period_end else "unknown"
+            fields: dict = {}
+            for section in ("income_statement", "balance_sheet", "cash_flow"):
+                block = cached.get(section) or {}
+                if isinstance(block, dict):
+                    for k, v in block.items():
+                        if v is not None:
+                            fields[k] = v
+            return {
+                "company_number": n,
+                "transaction_id": transaction_id,
+                "period_end":     period_end,
+                "filed_date":     fil.filed_date,
+                "form":           fil.form,
+                "currency":       cached.get("reporting_currency") or "GBP",
+                "source":         "llm_cache",
+                "years":          {year: fields},
+            }
+
+        return None
 
     def get_latest_financials(self, number: str) -> ChFilingFinancials | None:
         results = self.get_financials(number, max_filings=1)
