@@ -47,7 +47,15 @@ async def search(
             d = r if isinstance(r, dict) else r.model_dump()
             results.append(("edgar", d))
 
-    if not isinstance(ch_results, Exception):
+    if not isinstance(ch_results, Exception) and ch_results:
+        # Augment only the top CH result with a full company profile to get latest_financial_report
+        top = ch_results[0]
+        top_id = (top.id if hasattr(top, "id") else top.get("id", "")) if top else ""
+        try:
+            full = await run_in_threadpool(_ch_svc.get_company, top_id)
+            ch_results[0] = full
+        except Exception:
+            pass
         for r in ch_results:
             d = r if isinstance(r, dict) else r.model_dump()
             results.append(("companies_house", d))
