@@ -225,7 +225,7 @@ class ChService:
 
         return results
 
-    def get_filing_financials(self, number: str, transaction_id: str, base_url: str = "") -> ChFilingFinancials | None:
+    def get_filing_financials(self, number: str, transaction_id: str, refresh: bool = False, base_url: str = "") -> ChFilingFinancials | None:
         """Structured financials for one specific filing by transaction_id."""
         import cache
 
@@ -242,11 +242,12 @@ class ChService:
         s3_url = self._ep.document_direct_url(fil.document_id, "pdf") if fil.document_id else None
 
         # ── Cache hit — use cached financials, inject fresh S3 URL ───────────
-        cached = cache.get(transaction_id)
-        if cached:
-            result = ChFilingFinancials(**cached)
-            result.download_url = s3_url
-            return result
+        if not refresh:
+            cached = cache.get(transaction_id)
+            if cached:
+                result = ChFilingFinancials(**cached)
+                result.download_url = s3_url
+                return result
 
         if not fil.document_id:
             return ChFilingFinancials(
