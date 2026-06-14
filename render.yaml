@@ -4,20 +4,8 @@ services:
     runtime: docker
     plan: free
     healthCheckPath: /health
-    envVars:
-      - key: CH_API_KEY
-        sync: false
-      - key: LLM_PROVIDER
-        value: google
-      - key: LLM_MODEL
-        value: gemini-2.5-flash-lite
-      - key: GOOGLE_CLOUD_PROJECT
-        sync: false
-      - key: GOOGLE_CLOUD_LOCATION
-        sync: false
-      - key: GCP_CREDENTIALS_JSON
-        sync: false
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_SERVICE_KEY
-        sync: false
+    secretFiles:
+      - name: .env
+        mountPath: /app/.env
+      - name: gcp-credentials.json
+        mountPath: /app/gcp-credentials.json
