@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from core.router import parse_id, normalise_financials
 from edgar.service import EdgarService
@@ -11,7 +11,11 @@ _ch_svc    = ChService()
 
 
 @router.get("/filing/{company_id}/{report_id}", tags=["1. Unified"])
-async def get_filing_financials(company_id: str, report_id: str):
+async def get_filing_financials(
+    company_id: str,
+    report_id: str,
+    refresh: bool = Query(False, description="Bypass cache and re-extract from source"),
+):
     """Structured financials for one filing — income statement, balance sheet, cash flow."""
     src, raw_id = parse_id(company_id)
 
@@ -19,7 +23,7 @@ async def get_filing_financials(company_id: str, report_id: str):
         if src == "edgar":
             result = await run_in_threadpool(_edgar_svc.get_filing_financials, raw_id, report_id)
         else:
-            result = await run_in_threadpool(_ch_svc.get_filing_financials, raw_id, report_id)
+            result = await run_in_threadpool(_ch_svc.get_filing_financials, raw_id, report_id, refresh)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
