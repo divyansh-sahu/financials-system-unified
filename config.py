@@ -340,3 +340,10 @@ EDGAR = {
         "tax_withholding_on_equity_awards", "net_change_in_cash",
     },
 }
+
+
+# Top-level aliases so CH service and builder can import directly
+income_fields   = EDGAR["income_fields"]
+balance_fields  = EDGAR["balance_fields"]
+cashflow_fields = EDGAR["cashflow_fields"]
+ALL_FIELDS      = income_fields | balance_fields | cashflow_fields
