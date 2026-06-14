@@ -16,8 +16,11 @@ services:
       - key: GOOGLE_CLOUD_LOCATION
         sync: false
       - key: GOOGLE_APPLICATION_CREDENTIALS
-        value: /app/gcp-credentials.json
+        value: /etc/secrets/gcp-credentials.json
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_KEY
         sync: false
+    secretFiles:
+      - name: gcp-credentials.json
+        mountPath: /etc/secrets/gcp-credentials.json
