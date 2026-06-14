@@ -7,5 +7,3 @@ services:
     secretFiles:
       - name: .env
         mountPath: /app/.env
-      - name: gcp-credentials.json
-        mountPath: /app/gcp-credentials.json
