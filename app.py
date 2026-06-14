@@ -1,5 +1,16 @@
+import os
+import tempfile
 from dotenv import load_dotenv
+
 load_dotenv()
+
+# Write GCP credentials JSON to a temp file if provided as env var
+_gcp_json = os.environ.get("GCP_CREDENTIALS_JSON")
+if _gcp_json and not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+    _tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json", mode="w")
+    _tmp.write(_gcp_json)
+    _tmp.close()
+    os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = _tmp.name
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
