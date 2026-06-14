@@ -136,7 +136,7 @@ class EdgarService:
             forms        = recent.get("form", [])
             report_dates = recent.get("reportDate", [])
             latest_10k = next(
-                (d for f, d in zip(forms, report_dates) if f == "10-K"), None
+                (d for f, d in zip(forms, report_dates) if f in ("10-K", "20-F") and d), None
             )
             raw_cat  = sub.get("category") or ""
             category = ", ".join(
