@@ -51,10 +51,11 @@ def build_income_statement(
         depreciation_amortization=da,
         amortization_of_intangibles=d.get("amortization_of_intangibles"),
         stock_based_compensation=d.get("stock_based_compensation"),
-        ebitda=(
-            ni + (ie or 0) - (ii or 0) + (tax or 0) + (da or 0)
-        ) if ni is not None and da is not None else (
-            (ebit + da) if ebit is not None and da is not None else None
+        ebitda=d.get("ebitda") or (
+            (ni + (ie or 0) - (ii or 0) + (tax or 0) + (da or 0))
+            if ni is not None and da is not None else (
+                (ebit + da) if ebit is not None and da is not None else None
+            )
         ),
         gross_margin=(gp / rev)   if gp   is not None and rev          else None,
         operating_margin=(ebit / rev) if ebit is not None and rev      else None,
@@ -150,6 +151,8 @@ def build_cash_flow(
         debt_repayments=d.get("debt_repayments"),
         stock_issuance_proceeds=d.get("stock_issuance_proceeds"),
         tax_withholding_on_equity_awards=d.get("tax_withholding_on_equity_awards"),
-        free_cash_flow=(ocf - capex) if ocf is not None and capex is not None else None,
+        free_cash_flow=d.get("free_cash_flow") or (
+            (ocf - capex) if ocf is not None and capex is not None else None
+        ),
         net_change_in_cash=d.get("net_change_in_cash"),
     )
