@@ -6,3 +6,6 @@ __pycache__/
 .DS_Store
 output/
 storage/
+src/sec_service/taxonomy/gaap/*.xlsx
+src/sec_service/taxonomy/ifrs/IFRSAT-*/
+tests/filings/
