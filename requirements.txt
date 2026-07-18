@@ -20,5 +20,8 @@ langchain-anthropic>=0.3.0
 langchain-openai>=0.3.0
 langchain-google-genai>=2.0.0
 
+# Agentic extraction (companies_house_agentic_service)
+langgraph>=1.2.0
+
 # Cache
 supabase>=2.5.0

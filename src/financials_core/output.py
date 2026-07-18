@@ -1,0 +1,85 @@
+"""Structured output — wraps the extraction in the nested canonical form plus a
+deterministic status/confidence assessment.
+
+The LLM extraction schema (schema.py) is flat for reliability. This module is the
+presentation layer: it maps the flat fields into the nested canonical statements
+(canonical.structure_financials) and adds status, confidence, missing fields and
+warnings — all computed in Python, never self-reported by the model.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from . import schema
+from .canonical import structure_financials
+from .metrics import DerivedMetrics
+from .schema import FlatFinancialStatements
+from .validators import ValidationResult
+
+# The handful of fields that make an extraction meaningful. Confidence and status
+# are judged against these, not against all 100 fields (most are legitimately absent
+# from any given filing).
+_CORE_FIELDS = (
+    "revenue", "net_income", "total_assets", "total_liabilities",
+    "total_shareholders_equity",
+)
+# Important-but-not-core fields we surface in `missing_fields` when absent.
+_IMPORTANT_FIELDS = _CORE_FIELDS + (
+    "gross_profit", "operating_profit", "total_current_assets",
+    "total_current_liabilities", "operating_cash_flow",
+)
+_MIN_CORE_FOR_PARTIAL = 3
+
+
+class FinancialExtractionResult(BaseModel):
+    status: Literal["SUCCESS", "PARTIAL", "FAILED"]
+    confidence: float = Field(description="Fraction of core fields extracted, 0.0–1.0.")
+    reviewed: bool = Field(description="Whether the review agent revised the first pass.")
+    financials: dict = Field(default_factory=dict, description="Nested canonical statements.")
+    derived_metrics: DerivedMetrics
+    validation: ValidationResult
+    missing_fields: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+def build_result(
+    statements: FlatFinancialStatements,
+    validation: ValidationResult,
+    derived: DerivedMetrics,
+    reviewed: bool,
+) -> FinancialExtractionResult:
+    data = statements.model_dump()
+
+    core_present = [f for f in _CORE_FIELDS if data.get(f) is not None]
+    confidence = round(len(core_present) / len(_CORE_FIELDS), 2)
+
+    if len(core_present) < _MIN_CORE_FOR_PARTIAL:
+        status = "FAILED"
+    elif len(core_present) == len(_CORE_FIELDS) and validation.passed:
+        status = "SUCCESS"
+    else:
+        status = "PARTIAL"
+
+    missing_fields = [f for f in _IMPORTANT_FIELDS if data.get(f) is None]
+
+    warnings: list[str] = []
+    if reviewed:
+        warnings.append("First-pass extraction was revised by the review agent.")
+    if all(data.get(f) is None for f in schema.CASH_FLOW_FIELDS):
+        warnings.append("Cash flow statement was not extracted.")
+    for issue in validation.issues:
+        warnings.append(f"Validation: {issue.field} — {issue.message}")
+
+    return FinancialExtractionResult(
+        status=status,
+        confidence=confidence,
+        reviewed=reviewed,
+        financials=structure_financials(statements),
+        derived_metrics=derived,
+        validation=validation,
+        missing_fields=missing_fields,
+        warnings=warnings,
+    )

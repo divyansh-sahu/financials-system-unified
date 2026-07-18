@@ -487,6 +487,70 @@ NET_CHANGE_IN_CASH = [
     "CashAndCashEquivalentsPeriodIncreaseDecrease",
 ]
 
+EFFECT_OF_EXCHANGE_RATE = [
+    "EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+    "EffectOfExchangeRateOnCashAndCashEquivalents",
+    "EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalentsContinuingOperations",
+]
+
+ENDING_CASH = [
+    # Cash flow statement's period-end cash (post-2018 tag includes restricted cash)
+    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+    "CashAndCashEquivalentsAtCarryingValue",
+]
+
+# ── Additional balance-sheet current assets ───────────────────────────────────
+PREPAID_EXPENSES = [
+    "PrepaidExpenseAndOtherAssetsCurrent",
+    "PrepaidExpenseCurrent",
+]
+
+RESTRICTED_CASH = [
+    "RestrictedCashCurrent",
+    "RestrictedCash",
+    "RestrictedCashAndCashEquivalentsAtCarryingValue",
+]
+
+# ── Equity components ─────────────────────────────────────────────────────────
+COMMON_STOCK = [
+    "CommonStockValue",
+]
+
+PREFERRED_STOCK = [
+    "PreferredStockValue",
+]
+
+ADDITIONAL_PAID_IN_CAPITAL = [
+    "AdditionalPaidInCapital",
+    "AdditionalPaidInCapitalCommonStock",
+]
+
+TREASURY_STOCK = [
+    "TreasuryStockValue",
+    "TreasuryStockCommonValue",
+]
+
+ACCUMULATED_OCI = [
+    "AccumulatedOtherComprehensiveIncomeLossNetOfTax",
+]
+
+NON_CONTROLLING_INTEREST = [
+    "MinorityInterest",
+]
+
+# ── Comprehensive income ──────────────────────────────────────────────────────
+COMPREHENSIVE_INCOME = [
+    "ComprehensiveIncomeNetOfTax",
+]
+
+OTHER_COMPREHENSIVE_INCOME = [
+    "OtherComprehensiveIncomeLossNetOfTax",
+]
+
+NET_INCOME_TO_COMMON = [
+    "NetIncomeLossAvailableToCommonStockholdersBasic",
+]
+
 
 # ── Master map: field name → tag list ────────────────────────────────────────
 # Used by TaxonomyManager and edgar.py. Field names match model attributes.
@@ -523,6 +587,8 @@ MAP = {
     "accounts_receivable":           ACCOUNTS_RECEIVABLE,
     "inventory":                     INVENTORY,
     "other_current_assets":          OTHER_CURRENT_ASSETS,
+    "prepaid_expenses":              PREPAID_EXPENSES,
+    "restricted_cash":               RESTRICTED_CASH,
     "current_assets":                CURRENT_ASSETS,
     "property_plant_equipment_net":  PROPERTY_PLANT_EQUIPMENT_NET,
     "operating_lease_rou_asset":     OPERATING_LEASE_ROU_ASSET,
@@ -554,8 +620,18 @@ MAP = {
     "total_debt":                    TOTAL_DEBT,
     # Balance Sheet — Equity
     "retained_earnings":             RETAINED_EARNINGS,
+    "common_stock":                  COMMON_STOCK,
+    "preferred_stock":               PREFERRED_STOCK,
+    "additional_paid_in_capital":    ADDITIONAL_PAID_IN_CAPITAL,
+    "treasury_stock":                TREASURY_STOCK,
+    "accumulated_other_comprehensive_income": ACCUMULATED_OCI,
+    "non_controlling_interest":      NON_CONTROLLING_INTEREST,
     "total_equity":                  TOTAL_EQUITY,
     "total_liabilities_and_equity":  TOTAL_LIABILITIES_AND_EQUITY,
+    # Income Statement — comprehensive income
+    "comprehensive_income":          COMPREHENSIVE_INCOME,
+    "other_comprehensive_income":    OTHER_COMPREHENSIVE_INCOME,
+    "net_income_to_common":          NET_INCOME_TO_COMMON,
     # Cash Flow — Operating
     "operating_cash_flow":           OPERATING_CASH_FLOW,
     "net_income_cf":                 NET_INCOME_CF,
@@ -577,6 +653,8 @@ MAP = {
     "stock_issuance_proceeds":       STOCK_ISSUANCE_PROCEEDS,
     "tax_withholding_on_equity_awards": TAX_WITHHOLDING_ON_EQUITY_AWARDS,
     "net_change_in_cash":            NET_CHANGE_IN_CASH,
+    "effect_of_exchange_rate":       EFFECT_OF_EXCHANGE_RATE,
+    "ending_cash":                   ENDING_CASH,
 }
 
 

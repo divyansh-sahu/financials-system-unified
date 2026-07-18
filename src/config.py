@@ -314,10 +314,13 @@ EDGAR = {
         "shares_outstanding", "shares_diluted",
         "depreciation_amortization", "amortization_of_intangibles",
         "stock_based_compensation",
+        # Comprehensive income (added for canonical coverage)
+        "comprehensive_income", "other_comprehensive_income", "net_income_to_common",
     },
     "balance_fields": {
         "cash_and_equivalents", "short_term_investments", "accounts_receivable",
         "inventory", "other_current_assets", "current_assets",
+        "prepaid_expenses", "restricted_cash",
         "property_plant_equipment_net", "operating_lease_rou_asset",
         "goodwill", "intangible_assets", "marketable_securities_noncurrent",
         "deferred_tax_assets", "other_noncurrent_assets", "noncurrent_assets",
@@ -329,6 +332,10 @@ EDGAR = {
         "deferred_tax_liabilities", "other_noncurrent_liabilities", "noncurrent_liabilities",
         "total_liabilities", "total_debt",
         "retained_earnings", "total_equity", "total_liabilities_and_equity",
+        # Equity components (added for canonical coverage)
+        "common_stock", "preferred_stock", "additional_paid_in_capital",
+        "treasury_stock", "accumulated_other_comprehensive_income",
+        "non_controlling_interest",
     },
     "cashflow_fields": {
         "operating_cash_flow", "net_income_cf",
@@ -338,6 +345,8 @@ EDGAR = {
         "financing_cash_flow", "stock_repurchases", "dividends_paid",
         "debt_proceeds", "debt_repayments", "stock_issuance_proceeds",
         "tax_withholding_on_equity_awards", "net_change_in_cash",
+        # Added for canonical coverage
+        "effect_of_exchange_rate", "ending_cash",
     },
 }
 

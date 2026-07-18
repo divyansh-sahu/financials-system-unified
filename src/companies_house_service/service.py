@@ -72,6 +72,17 @@ def _extract_doc_id(filing: dict) -> str | None:
     return None
 
 
+def _flatten_leaves(nested: dict) -> dict:
+    """Flatten a nested {section: {...: value}} dict to {leaf_field: value}, non-null only."""
+    out: dict = {}
+    for key, value in nested.items():
+        if isinstance(value, dict):
+            out.update(_flatten_leaves(value))
+        elif value is not None:
+            out[key] = value
+    return out
+
+
 class ChService:
 
     def __init__(self, api_key: str | None = None):
@@ -284,6 +295,62 @@ class ChService:
             parse_note="LLM extractor not initialised — check GCP_CREDENTIALS_JSON env var.",
         )
 
+    def get_filing_financials_agentic(
+        self, number: str, transaction_id: str, refresh: bool = False, base_url: str = ""
+    ) -> dict | None:
+        """Structured financials via the agentic extractor (PDF → LangGraph pipeline).
+
+        Returns a filing envelope (company_id, report_id, period_end, filed_date, form,
+        view_url, download_url) merged with the agentic result (status, confidence,
+        validation, financials nested, derived_metrics, warnings). Values are in base
+        currency units. Never raises for a bad document — the agentic extractor returns
+        a FAILED result instead.
+        """
+        from . import cache
+        from comapnies_house_agentic_service import extract as agentic_extract
+
+        n = _normalise_number(number)
+        profile = self.get_company(n)
+        filings = self.get_accounts_filings(n, base_url=base_url)
+        fil     = next((f for f in filings if f.transaction_id == transaction_id), None)
+        if not fil:
+            return None
+
+        s3_url = self._ep.document_direct_url(fil.document_id, "pdf") if fil.document_id else None
+
+        envelope = {
+            "company_id":   f"chs-{n}",
+            "company_name": profile.name,
+            "source":       "companies_house",
+            "report_id":    transaction_id,
+            "period_end":   fil.period_end or "",
+            "filed_date":   fil.filed_date,
+            "form":         fil.form,
+            "view_url":     fil.view_url,
+            "download_url": s3_url,
+        }
+
+        # Cache hit — only reuse entries in the new agentic shape (ignore stale old-shape
+        # entries so the new endpoint never serves the legacy format).
+        if not refresh:
+            cached = cache.get(transaction_id)
+            if cached and "financials" in cached:
+                return {**cached, "download_url": s3_url}
+
+        if not fil.document_id:
+            return {
+                **envelope,
+                "status": "FAILED", "confidence": 0.0, "reviewed": False,
+                "financials": {}, "derived_metrics": {}, "validation": {"passed": False, "issues": []},
+                "missing_fields": [], "warnings": ["No document available for this filing."],
+            }
+
+        pdf_bytes = self._ep.document_pdf(fil.document_id)
+        result    = agentic_extract(pdf_bytes, company_name=profile.name, period_end=fil.period_end or "")
+        response  = {**envelope, **result.model_dump()}
+        cache.store(transaction_id, "companies_house", n, fil.period_end or "", response)
+        return response
+
     def get_raw_filing(self, number: str, transaction_id: str) -> dict | None:
         """All tags grouped by year. Uses iXBRL if available, falls back to LLM cache."""
         from . import cache
@@ -318,19 +385,26 @@ class ChService:
             period_end = cached.get("period_end") or fil.period_end or ""
             year = period_end[:4] if period_end else "unknown"
             fields: dict = {}
-            for section in ("income_statement", "balance_sheet", "cash_flow"):
-                block = cached.get(section) or {}
-                if isinstance(block, dict):
-                    for k, v in block.items():
-                        if v is not None:
-                            fields[k] = v
+            if "financials" in cached:
+                # New agentic shape — flatten the nested statements to leaf fields.
+                fields = _flatten_leaves(cached.get("financials") or {})
+                currency = ((cached.get("financials") or {}).get("Metadata") or {}).get("currency") or "GBP"
+            else:
+                # Legacy shape — income_statement / balance_sheet / cash_flow blocks.
+                for section in ("income_statement", "balance_sheet", "cash_flow"):
+                    block = cached.get(section) or {}
+                    if isinstance(block, dict):
+                        for k, v in block.items():
+                            if v is not None:
+                                fields[k] = v
+                currency = cached.get("reporting_currency") or "GBP"
             return {
                 "company_number": n,
                 "transaction_id": transaction_id,
                 "period_end":     period_end,
                 "filed_date":     fil.filed_date,
                 "form":           fil.form,
-                "currency":       cached.get("reporting_currency") or "GBP",
+                "currency":       currency,
                 "source":         "llm_cache",
                 "years":          {year: fields},
             }

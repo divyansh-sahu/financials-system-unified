@@ -1,0 +1,286 @@
+"""Builds and runs the extraction pipeline graph.
+
+pdf_bytes
+    │
+    ▼
+[1] scan_document   deterministic — document_processor.DocumentScanner
+    │
+    ▼
+[2] extract          LLM — Financial Extraction Agent → FlatFinancialStatements
+    │
+    ▼
+[3] validate          deterministic — Deterministic Validator → ValidationResult
+    │
+   issues found? ──── no ──────────────┐
+    │ yes                               │
+    ▼                                   │
+[4] review            LLM — Financial Review Agent → corrected FlatFinancialStatements
+    │                                   │
+    ▼                                   │
+[5] derive_metrics ◄───────────────────┘   deterministic — Derived Metrics
+    │
+    ▼
+  output
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+
+# .env must be loaded before any local import below — .config reads LLM_PROVIDER etc.
+# at import time, so loading it any later means it silently sees an empty environment
+# and falls back to the "anthropic" default (with no API key configured).
+if __name__ == "__main__":
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+    _gcp_json = os.environ.get("GCP_CREDENTIALS_JSON")
+    if _gcp_json and not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+        _tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json", mode="w")
+        _tmp.write(_gcp_json)
+        _tmp.close()
+        os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = _tmp.name
+
+import base64
+import json
+import logging
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.graph import END, START, StateGraph
+
+from document_processor.scanner import DocumentScanner
+from financials_core.schema import FlatFinancialStatements
+from .config import PROVIDER, build_llm
+from financials_core.metrics import derive
+from financials_core.output import FinancialExtractionResult, build_result
+from financials_core.scaling import apply_scale
+from .state import ExtractionState
+from financials_core.validators import ValidationIssue, ValidationResult, validate
+
+logger = logging.getLogger("companies_house_agentic")
+
+_PROMPTS_DIR = Path(__file__).parent / "prompts"
+_MIN_USABLE_CHARS = 50
+
+
+def _load_prompt(name: str) -> str:
+    return (_PROMPTS_DIR / name).read_text()
+
+
+# ── [1] scan_document ───────────────────────────────────────────────────────────
+
+def _scan_document(state: ExtractionState) -> dict:
+    index = DocumentScanner().scan_pdf(state["pdf_bytes"], include_words=False)
+    pages = {str(p.page_number): {"content": p.text} for p in index.pages}
+    # A doc whose pages mostly required OCR is a scan. pytesseract mangles the figures
+    # on scanned filings (turnover "2,300,584" comes out as "2 ose asa"), so those must
+    # be read by the model's native PDF vision, not fed as OCR text. Native-text PDFs
+    # (real text layer) extract cleanly and are fed as text.
+    is_scanned = index.ocr_pages > index.native_text_pages
+    logger.info(
+        "scan_document: %d pages (native=%d, ocr=%d) → route=%s",
+        index.document_page_count, index.native_text_pages, index.ocr_pages,
+        "pdf_vision" if is_scanned else "text",
+    )
+    return {"ocr_text": json.dumps(pages, ensure_ascii=False), "is_scanned": is_scanned}
+
+
+# ── [2] extract ──────────────────────────────────────────────────────────────────
+
+def _extract(state: ExtractionState) -> dict:
+    prompt = _load_prompt("extraction_prompt.md").format(
+        company_name=state["company_name"], period_end=state["period_end"],
+    )
+    chain = build_llm().with_structured_output(FlatFinancialStatements)
+    messages = [SystemMessage(content=prompt), HumanMessage(content=_document_content(state))]
+    result = chain.invoke(messages)
+    logger.info("extract: reporting_entity=%r reported_scale=%r", result.reporting_entity, result.reported_scale)
+    return {"financial_statements": result}
+
+
+def _document_content(state: ExtractionState):
+    """
+    Choose how the document reaches the model:
+      - scanned filing  → raw PDF via native vision (pytesseract OCR is too garbled)
+      - text-layer PDF  → clean per-page text as JSON (cheaper, and accurate here)
+    """
+    ocr_text = state.get("ocr_text", "")
+    if state.get("is_scanned") or len(ocr_text) < _MIN_USABLE_CHARS:
+        return _pdf_content(state["pdf_bytes"])
+    return f"Page-by-page document text (JSON):\n\n{ocr_text}"
+
+
+def _pdf_content(pdf_bytes: bytes) -> list[dict]:
+    pdf_b64 = base64.standard_b64encode(pdf_bytes).decode()
+    if PROVIDER == "google":
+        return [
+            {"type": "media", "mime_type": "application/pdf", "data": pdf_b64},
+            {"type": "text", "text": "Extract the financial statements from this PDF."},
+        ]
+    return [
+        {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": pdf_b64}},
+        {"type": "text", "text": "Extract the financial statements from this PDF."},
+    ]
+
+
+# ── [3] validate ─────────────────────────────────────────────────────────────────
+
+def _validate(state: ExtractionState) -> dict:
+    result = validate(state["financial_statements"], expected_company_name=state["company_name"])
+    logger.info("validate: passed=%s issues=%d", result.passed, len(result.issues))
+    return {"validation_result": result}
+
+
+def _needs_review(state: ExtractionState) -> str:
+    return "review" if not state["validation_result"].passed else "normalize"
+
+
+# ── [4] review (conditional) ──────────────────────────────────────────────────────
+
+def _review(state: ExtractionState) -> dict:
+    issues_text = "\n".join(f"- {i.field}: {i.message}" for i in state["validation_result"].issues)
+    prompt = _load_prompt("review_prompt.md").format(
+        company_name=state["company_name"],
+        period_end=state["period_end"],
+        validation_issues=issues_text,
+        first_pass_json=state["financial_statements"].model_dump_json(indent=2),
+    )
+    logger.info("review: triggered by %d validation issue(s)", len(state["validation_result"].issues))
+    chain = build_llm().with_structured_output(FlatFinancialStatements)
+    messages = [SystemMessage(content=prompt), HumanMessage(content=_document_content(state))]
+    corrected = chain.invoke(messages)
+
+    # Non-destructive merge. The model is unreliable at echoing back a full 100-field
+    # object verbatim and tends to drop most fields — so we never let review null out
+    # the first-pass. Only its non-null values (adds/corrections) are applied.
+    merged_data = state["financial_statements"].model_dump()
+    for field, value in corrected.model_dump().items():
+        if value is not None:
+            merged_data[field] = value
+    merged = FlatFinancialStatements(**merged_data)
+    # Re-validate against the merged result so the validation reported downstream
+    # matches the data actually returned (the first-pass validation is now stale).
+    revalidation = validate(merged, expected_company_name=state["company_name"])
+    return {"financial_statements": merged, "validation_result": revalidation, "reviewed": True}
+
+
+# ── [5] normalize — deterministic scale → base currency units ──────────────────────
+
+def _normalize(state: ExtractionState) -> dict:
+    scaled = apply_scale(state["financial_statements"])
+    logger.info("normalize: reported_scale=%r → normalized_units=%r", scaled.reported_scale, scaled.normalized_units)
+    return {"financial_statements": scaled}
+
+
+# ── [6] derive_metrics ─────────────────────────────────────────────────────────────
+
+def _derive_metrics(state: ExtractionState) -> dict:
+    return {"derived_metrics": derive(state["financial_statements"])}
+
+
+# ── Graph assembly ───────────────────────────────────────────────────────────────
+
+def _build_graph():
+    graph = StateGraph(ExtractionState)
+    graph.add_node("scan_document", _scan_document)
+    graph.add_node("extract", _extract)
+    graph.add_node("validate", _validate)
+    graph.add_node("review", _review)
+    graph.add_node("normalize", _normalize)
+    graph.add_node("derive_metrics", _derive_metrics)
+
+    graph.add_edge(START, "scan_document")
+    graph.add_edge("scan_document", "extract")
+    graph.add_edge("extract", "validate")
+    graph.add_conditional_edges("validate", _needs_review, {"review": "review", "normalize": "normalize"})
+    graph.add_edge("review", "normalize")
+    graph.add_edge("normalize", "derive_metrics")
+    graph.add_edge("derive_metrics", END)
+
+    return graph.compile()
+
+
+_GRAPH = None
+
+
+def extract(pdf_bytes: bytes, company_name: str, period_end: str = "") -> FinancialExtractionResult:
+    """Extract structured financials from a filing PDF.
+
+    Never raises for a bad document or a model/provider error — a failure returns a
+    well-formed ``FinancialExtractionResult`` with ``status="FAILED"`` and the error
+    captured in ``warnings``, so callers can treat every outcome uniformly.
+    """
+    global _GRAPH
+    if not pdf_bytes:
+        return _failed_result("Empty PDF: no bytes provided.")
+
+    if _GRAPH is None:
+        _GRAPH = _build_graph()
+
+    logger.info("extract: company=%r period_end=%r (%d bytes)", company_name, period_end, len(pdf_bytes))
+    try:
+        final_state = _GRAPH.invoke({
+            "pdf_bytes": pdf_bytes,
+            "company_name": company_name,
+            "period_end": period_end,
+            "reviewed": False,
+        })
+    except Exception as exc:  # provider error, unreadable PDF, etc. — never crash the caller
+        logger.exception("extract: pipeline failed for company=%r", company_name)
+        return _failed_result(f"Extraction pipeline error: {exc}")
+
+    result = build_result(
+        statements=final_state["financial_statements"],
+        validation=final_state["validation_result"],
+        derived=final_state["derived_metrics"],
+        reviewed=final_state.get("reviewed", False),
+    )
+    logger.info("extract: done status=%s confidence=%.2f reviewed=%s", result.status, result.confidence, result.reviewed)
+    return result
+
+
+def _failed_result(error: str) -> FinancialExtractionResult:
+    """Build a well-formed FAILED result carrying the error message."""
+    empty = FlatFinancialStatements()
+    validation = ValidationResult(passed=False, issues=[ValidationIssue(field="pipeline", message=error)])
+    result = build_result(statements=empty, validation=validation, derived=derive(empty), reviewed=False)
+    result.warnings.insert(0, error)
+    return result
+
+
+# ── CLI debug entry point ─────────────────────────────────────────────────────────
+#
+# Run from src/, as a module (relative imports need the package context):
+#   python -m comapnies_house_agentic_service.main <pdf_path> "<company_name>" [period_end]
+
+if __name__ == "__main__":
+    import argparse
+    import os
+    import tempfile
+
+    from dotenv import load_dotenv
+
+    # Explicit path — load_dotenv()'s default search is cwd-dependent and unreliable
+    # when this is invoked as `python -m ...` from an arbitrary working directory.
+    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+
+    _gcp_json = os.environ.get("GCP_CREDENTIALS_JSON")
+    if _gcp_json and not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+        _tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json", mode="w")
+        _tmp.write(_gcp_json)
+        _tmp.close()
+        os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = _tmp.name
+
+    parser = argparse.ArgumentParser(description="Run the Companies House agentic extractor on one PDF.")
+    parser.add_argument("pdf_path")
+    parser.add_argument("company_name")
+    parser.add_argument("period_end", nargs="?", default="")
+    args = parser.parse_args()
+
+    with open(args.pdf_path, "rb") as f:
+        pdf_bytes = f.read()
+
+    result = extract(pdf_bytes, company_name=args.company_name, period_end=args.period_end)
+
+    print(result.model_dump_json(indent=2))

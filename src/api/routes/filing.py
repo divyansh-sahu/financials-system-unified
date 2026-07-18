@@ -1,7 +1,6 @@
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from api.id_router import parse_id
-from api.normalize import normalise_financials
 from sec_service.service import EdgarService
 from companies_house_service.service import ChService
 
@@ -17,22 +16,31 @@ async def get_filing_financials(
     report_id: str,
     refresh: bool = Query(False, description="Bypass cache and re-extract from source"),
 ):
-    """Structured financials for one filing — income statement, balance sheet, cash flow."""
+    """Structured financials for one filing — income statement, balance sheet, cash flow.
+
+    Companies House filings are extracted by the agentic pipeline and returned in the
+    nested canonical shape (base currency units, with status/confidence/validation).
+    """
     src, raw_id = parse_id(company_id)
 
     try:
         if src == "edgar":
-            result = await run_in_threadpool(_edgar_svc.get_filing_financials, raw_id, report_id)
+            # SEC → deterministic XBRL extraction mapped to the shared canonical shape.
+            result = await run_in_threadpool(
+                _edgar_svc.get_filing_financials_canonical, raw_id, report_id
+            )
         else:
-            result = await run_in_threadpool(_ch_svc.get_filing_financials, raw_id, report_id, refresh)
+            # Companies House → agentic extractor. Returns the final response dict already.
+            result = await run_in_threadpool(
+                _ch_svc.get_filing_financials_agentic, raw_id, report_id, refresh
+            )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
     if result is None:
         raise HTTPException(status_code=404, detail="Filing not found")
 
-    data = result if isinstance(result, dict) else result.model_dump()
-    return normalise_financials(data, src)
+    return result  # unified canonical shape for both sources
 
 
 @router.get("/filing/{company_id}/{report_id}/raw", tags=["1. Unified"])

@@ -228,6 +228,56 @@ class EdgarService:
         meta   = self._ep.filing_meta(cik, accn)
         return self._build_one_filing(cik, accn, meta, raw.get("facts", {}), raw.get("entityName", ""))
 
+    def get_filing_financials_canonical(self, cik: str, accession_id: str) -> dict | None:
+        """CIK + accession_id → financials in the shared canonical shape.
+
+        Same nested output as the Companies House agentic path (envelope + status /
+        confidence / validation / financials / derived_metrics), in base currency
+        units. Fully deterministic — XBRL tags only, no LLM, so ``reviewed`` is False.
+        """
+        from sec_service.canonical_mapper import to_canonical
+        from financials_core.validators import validate
+        from financials_core.metrics import derive
+        from financials_core.output import build_result
+
+        accn  = normalise_accn(accession_id)
+        raw   = self._ep.company_facts(cik)
+        meta  = self._ep.filing_meta(cik, accn)
+        facts = raw.get("facts", {})
+        name  = raw.get("entityName", "")
+
+        period_end  = meta.get("period", "")
+        filed_date  = meta.get("filed", "")
+        form        = meta.get("form", "10-K")
+        fiscal_year = int(period_end[:4]) if period_end else None
+
+        ifrs     = is_ifrs_filer(facts)
+        currency = _detect_currency(facts.get("ifrs-full", {})) if ifrs else \
+            _detect_gaap_currency(facts.get("us-gaap", {}), form)
+        standard = "IFRS" if ifrs else "GAAP"
+
+        snapshot = self._extractor.build_snapshot(facts, accn, period_end)
+        d = self._extractor.extract(snapshot, facts, fiscal_year or 2024, _ALL_FIELDS)
+
+        flat       = to_canonical(d, company_name=name, fiscal_year=fiscal_year,
+                                  period_end=period_end, filed_date=filed_date,
+                                  currency=currency, standard=standard)
+        validation = validate(flat, expected_company_name=name)
+        result     = build_result(flat, validation, derive(flat), reviewed=False)
+
+        envelope = {
+            "company_id":   f"sec-{cik}",
+            "company_name": name,
+            "source":       "edgar",
+            "report_id":    accession_id,
+            "period_end":   period_end,
+            "filed_date":   filed_date,
+            "form":         form,
+            "view_url":     self.get_viewer_url(cik, accession_id),
+            "download_url": None,
+        }
+        return {**envelope, **result.model_dump()}
+
     def get_all_financials(self, cik: str) -> list[FilingFinancials]:
         """
         CIK → structured financials for every annual filing, newest first.

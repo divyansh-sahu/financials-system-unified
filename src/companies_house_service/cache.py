@@ -27,8 +27,8 @@ def get(filing_id: str) -> Optional[dict]:
         res = _client().table(_TABLE).select("data").eq("filing_id", filing_id).limit(1).execute()
         if res.data:
             return res.data[0]["data"]
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[cache] get({filing_id!r}) failed: {e!r}")
     return None
 
 
@@ -44,5 +44,5 @@ def store(filing_id: str, source: str, company_id: str, period_end: str, data: d
             "period_end": period_end or "",
             "data":       data,
         }).execute()
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[cache] store({filing_id!r}) failed: {e!r}")
