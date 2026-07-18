@@ -295,6 +295,34 @@ class ChService:
             parse_note="LLM extractor not initialised — check GCP_CREDENTIALS_JSON env var.",
         )
 
+    def get_filing_size(self, number: str, transaction_id: str) -> tuple[int | None, int | None]:
+        """(page_count, pdf_bytes) for a filing, from CH metadata — no PDF download.
+
+        Lets the API decide up front whether a filing is large enough to queue.
+        """
+        n   = _normalise_number(number)
+        fil = next((f for f in self.get_accounts_filings(n) if f.transaction_id == transaction_id), None)
+        if not fil or not fil.document_id:
+            return None, None
+        meta = self._ep.document_metadata(fil.document_id)
+        pages = meta.get("pages")
+        size  = ((meta.get("resources") or {}).get("application/pdf") or {}).get("content_length")
+        return pages, size
+
+    def get_cached_financials(self, transaction_id: str) -> dict | None:
+        """Fast path: return the cached agentic result if present, else None.
+
+        No CH API calls, no PDF download — just the cache read, so a already-extracted
+        filing comes back instantly without queueing a job.
+        """
+        from . import cache
+        cached = cache.get(transaction_id)
+        if cached and "financials" in cached:
+            cached.pop("download_url", None)   # stale fields from older cache entries
+            cached.pop("view_url", None)
+            return cached
+        return None
+
     def get_filing_financials_agentic(
         self, number: str, transaction_id: str, refresh: bool = False, base_url: str = ""
     ) -> dict | None:

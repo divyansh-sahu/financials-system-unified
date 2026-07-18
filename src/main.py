@@ -28,7 +28,7 @@ else:
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
-from api.routes import search, company, filing, edgar, ch
+from api.routes import search, company, filing, edgar, ch, extract
 
 app = FastAPI(
     title="Financial Data API",
@@ -60,3 +60,4 @@ app.include_router(company.router)
 app.include_router(filing.router)
 app.include_router(edgar.router)
 app.include_router(ch.router)
+app.include_router(extract.router)

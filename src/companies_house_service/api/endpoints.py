@@ -92,6 +92,13 @@ class ChEndpoints:
             return result.encode()
         return result
 
+    def document_metadata(self, doc_id: str) -> dict:
+        """Document metadata (page count, per-format content_length) — no file download."""
+        # The metadata resource is the document URL without the trailing /content.
+        url    = _DOCS + _EP["document"].format(doc_id=doc_id).replace("/content", "")
+        result = self._c.get(url, accept="application/json")
+        return result if isinstance(result, dict) else {}
+
     def document_direct_url(self, doc_id: str, fmt: str = "pdf") -> str | None:
         """Return the pre-signed S3 URL without following the redirect."""
         import time as _t
