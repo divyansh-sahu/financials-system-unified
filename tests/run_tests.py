@@ -43,6 +43,54 @@ DEFAULT_BASE_URL = "http://localhost:8000"
 SEC_TIMEOUT = 30    # seconds; SEC uses cached XBRL, fast
 CH_TIMEOUT  = 300   # seconds; CH LLM/Gemini extraction can be very slow (large PDFs)
 
+_MILLION = 1_000_000
+
+
+def canonical_to_legacy(api_data: dict) -> dict:
+    """Adapt the unified canonical response (nested, base currency units) back to the
+    legacy {income_statement, balance_sheet, cash_flow} shape (old field names, in
+    millions) that the ground-truth fixtures and compare_filing expect.
+    """
+    f  = api_data.get("financials") or {}
+    dm = api_data.get("derived_metrics") or {}
+
+    def g(*path):
+        cur = f
+        for p in path:
+            cur = (cur or {}).get(p)
+            if cur is None:
+                return None
+        return cur
+
+    def mm(v):
+        return v / _MILLION if isinstance(v, (int, float)) else None
+
+    return {
+        "income_statement": {
+            "revenue":                   mm(g("IncomeStatement", "Revenue", "revenue")),
+            "cost_of_revenue":           mm(g("IncomeStatement", "Revenue", "cost_of_sales")),
+            "gross_profit":              mm(g("IncomeStatement", "Revenue", "gross_profit")),
+            "operating_income":          mm(g("IncomeStatement", "OperatingExpenses", "operating_profit")),
+            "income_before_tax":         mm(g("IncomeStatement", "Taxation", "pretax_income")),
+            "income_tax":                mm(g("IncomeStatement", "Taxation", "income_tax_expense")),
+            "net_income":                mm(g("IncomeStatement", "Earnings", "net_income")),
+            "depreciation_amortization": mm(g("IncomeStatement", "OperatingExpenses", "depreciation")),
+            "ebitda":                    mm(dm.get("ebitda")),
+        },
+        "balance_sheet": {
+            "cash_and_equivalents": mm(g("BalanceSheet", "Assets", "CurrentAssets", "cash_and_equivalents")),
+            "total_assets":         mm(g("BalanceSheet", "Assets", "total_assets")),
+            "total_equity":         mm(g("BalanceSheet", "ShareholdersEquity", "total_shareholders_equity")),
+        },
+        "cash_flow": {
+            "operating_cash_flow": mm(g("CashFlowStatement", "OperatingActivities", "operating_cash_flow")),
+            "investing_cash_flow": mm(g("CashFlowStatement", "InvestingActivities", "investing_cash_flow")),
+            "financing_cash_flow": mm(g("CashFlowStatement", "FinancingActivities", "financing_cash_flow")),
+            "capex":               mm(g("CashFlowStatement", "InvestingActivities", "capital_expenditure")),
+            "free_cash_flow":      mm(dm.get("free_cash_flow")),
+        },
+    }
+
 
 def load_sec_ground_truths(company_filter: str | None) -> list[dict]:
     """Load all per-filing SEC ground truth JSON files."""
@@ -109,12 +157,7 @@ def run_sec_test(gt: dict, base_url: str, refresh: bool) -> CompanyResult:
     if err:
         return CompanyResult(name, "edgar", company_id, report_id, err)
 
-    # Flatten the API response for comparison
-    api_flat = {
-        "income_statement": api_data.get("income_statement") or {},
-        "balance_sheet":    api_data.get("balance_sheet")    or {},
-        "cash_flow":        api_data.get("cash_flow")        or {},
-    }
+    api_flat = canonical_to_legacy(api_data)
     fields = compare_filing(gt, api_flat)
     return CompanyResult(name, "edgar", company_id, report_id, None, fields)
 
@@ -130,11 +173,7 @@ def run_ch_test(gt: dict, base_url: str, refresh: bool) -> CompanyResult:
     if err:
         return CompanyResult(name, "companies_house", company_id, report_id, err)
 
-    api_flat = {
-        "income_statement": api_data.get("income_statement") or {},
-        "balance_sheet":    api_data.get("balance_sheet")    or {},
-        "cash_flow":        api_data.get("cash_flow")        or {},
-    }
+    api_flat = canonical_to_legacy(api_data)
     fields = compare_filing(gt, api_flat)
     return CompanyResult(name, "companies_house", company_id, report_id, None, fields)
 

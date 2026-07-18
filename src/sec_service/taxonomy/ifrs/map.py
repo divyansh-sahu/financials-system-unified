@@ -598,6 +598,27 @@ TAX_WITHHOLDING_ON_EQUITY_AWARDS = [
 ]
 
 
+# ── Canonical-coverage fields (added to match gaap/map.py additions) ──────────
+# IFRS equivalents of the extra GAAP fields. preferred_stock and
+# accumulated_other_comprehensive_income are intentionally omitted — IFRS has no
+# single tag for them (AOCI is fragmented across many reserve accounts).
+
+COMPREHENSIVE_INCOME = ["ComprehensiveIncome"]
+OTHER_COMPREHENSIVE_INCOME = ["OtherComprehensiveIncome"]
+NET_INCOME_TO_COMMON = ["ProfitLossAttributableToOwnersOfParent"]
+PREPAID_EXPENSES = [
+    "CurrentPrepaymentsAndCurrentAccruedIncomeOtherThanCurrentContractAssets",
+    "Prepayments",
+]
+RESTRICTED_CASH = ["CurrentRestrictedCashAndCashEquivalents", "RestrictedCashAndCashEquivalents"]
+COMMON_STOCK = ["IssuedCapital", "IssuedCapitalOrdinaryShares"]   # IFRS issued/share capital
+ADDITIONAL_PAID_IN_CAPITAL = ["SharePremium"]
+TREASURY_STOCK = ["TreasuryShares"]
+NON_CONTROLLING_INTEREST = ["NoncontrollingInterests"]
+EFFECT_OF_EXCHANGE_RATE = ["EffectOfExchangeRateChangesOnCashAndCashEquivalents"]
+ENDING_CASH = ["CashAndCashEquivalents"]
+
+
 # ── Master map: field name → tag list ────────────────────────────────────────
 # Field names are identical to gaap/map.py MAP keys so the same field logic
 # in edgar.py works for both standards.
@@ -696,6 +717,18 @@ MAP = {
     "purchases_of_investments":       PURCHASES_OF_INVESTMENTS,
     "selling_and_marketing":          SELLING_AND_MARKETING,
     "tax_withholding_on_equity_awards": TAX_WITHHOLDING_ON_EQUITY_AWARDS,
+    # Canonical-coverage additions (IFRS equivalents)
+    "comprehensive_income":           COMPREHENSIVE_INCOME,
+    "other_comprehensive_income":     OTHER_COMPREHENSIVE_INCOME,
+    "net_income_to_common":           NET_INCOME_TO_COMMON,
+    "prepaid_expenses":               PREPAID_EXPENSES,
+    "restricted_cash":                RESTRICTED_CASH,
+    "common_stock":                   COMMON_STOCK,
+    "additional_paid_in_capital":     ADDITIONAL_PAID_IN_CAPITAL,
+    "treasury_stock":                 TREASURY_STOCK,
+    "non_controlling_interest":       NON_CONTROLLING_INTEREST,
+    "effect_of_exchange_rate":        EFFECT_OF_EXCHANGE_RATE,
+    "ending_cash":                    ENDING_CASH,
 }
 
 

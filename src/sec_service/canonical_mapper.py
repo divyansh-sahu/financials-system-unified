@@ -121,6 +121,13 @@ def to_canonical(d: dict, *, company_name: str, fiscal_year, period_end: str,
             # capex is filed as a negative outflow by some filers; canonical keeps it positive.
             values[canonical] = abs(value) if canonical == "capital_expenditure" else value
 
+    # Depreciation & amortisation: prefer the cash-flow reconciliation figure (more
+    # complete — includes all D&A categories) over the income-statement line, matching
+    # the legacy builder. This keeps EBITDA (operating_profit + depreciation) correct.
+    da_cf = d.get("depreciation_amortization_cf")
+    if da_cf is not None:
+        values["depreciation"] = da_cf
+
     return FlatFinancialStatements(
         reporting_entity=company_name,
         fiscal_year=fiscal_year,
