@@ -265,6 +265,7 @@ class EdgarService:
         validation = validate(flat, expected_company_name=name)
         result     = build_result(flat, validation, derive(flat), reviewed=False)
 
+        # Filing identity only — download/view links have their own endpoints.
         envelope = {
             "company_id":   f"sec-{cik}",
             "company_name": name,
@@ -273,8 +274,6 @@ class EdgarService:
             "period_end":   period_end,
             "filed_date":   filed_date,
             "form":         form,
-            "view_url":     self.get_viewer_url(cik, accession_id),
-            "download_url": None,
         }
         return {**envelope, **result.model_dump()}
 

@@ -36,7 +36,8 @@ class Metadata(BaseModel):
     accounting_standard: Optional[str] = None
     statement_type: Optional[str] = None
     consolidated: Optional[bool] = None
-    reported_scale: Optional[str] = None
+    # Units of the values in this response. reported_scale (the scale the source
+    # document used) is internal plumbing and intentionally not exposed.
     normalized_units: Optional[str] = None
 
 
@@ -240,7 +241,6 @@ def structure_financials(flat: FlatFinancialStatements) -> dict:
             accounting_standard=flat.accounting_standard,
             statement_type=flat.statement_type,
             consolidated=flat.consolidated,
-            reported_scale=flat.reported_scale,
             normalized_units=flat.normalized_units,
         ),
         BalanceSheet=BalanceSheet(

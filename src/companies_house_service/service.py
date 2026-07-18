@@ -316,8 +316,8 @@ class ChService:
         if not fil:
             return None
 
-        s3_url = self._ep.document_direct_url(fil.document_id, "pdf") if fil.document_id else None
-
+        # Filing identity only — the download link and viewer live on their own
+        # endpoints (/filing/{id}/{report_id}/download and /view), not here.
         envelope = {
             "company_id":   f"chs-{n}",
             "company_name": profile.name,
@@ -326,8 +326,6 @@ class ChService:
             "period_end":   fil.period_end or "",
             "filed_date":   fil.filed_date,
             "form":         fil.form,
-            "view_url":     fil.view_url,
-            "download_url": s3_url,
         }
 
         # Cache hit — only reuse entries in the new agentic shape (ignore stale old-shape
@@ -335,7 +333,9 @@ class ChService:
         if not refresh:
             cached = cache.get(transaction_id)
             if cached and "financials" in cached:
-                return {**cached, "download_url": s3_url}
+                cached.pop("download_url", None)   # stale field from older cache entries
+                cached.pop("view_url", None)
+                return cached
 
         if not fil.document_id:
             return {

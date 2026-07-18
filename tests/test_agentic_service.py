@@ -65,19 +65,26 @@ class ScalingTest(unittest.TestCase):
 
 # ── Flat → nested mapper ────────────────────────────────────────────────────────
 
+# reported_scale is internal plumbing (used to normalise units) and intentionally
+# not exposed in the nested output — every other flat field maps to exactly one leaf.
+_INTERNAL_ONLY = {"reported_scale"}
+
+
 class MapperTest(unittest.TestCase):
     def test_lossless_every_field_maps_once(self):
-        # Fixed schema (exclude_none off): every flat field appears exactly once as a leaf.
+        # Fixed schema (exclude_none off): every flat field except internal-only ones
+        # appears exactly once as a leaf.
         flat = FlatFinancialStatements()
         nested = structure_financials(flat)
         leaf_keys = list(_leaves(nested).keys())
-        self.assertEqual(len(leaf_keys), len(FlatFinancialStatements.model_fields))
-        self.assertEqual(set(leaf_keys), set(FlatFinancialStatements.model_fields))
+        expected = set(FlatFinancialStatements.model_fields) - _INTERNAL_ONLY
+        self.assertEqual(set(leaf_keys), expected)
         self.assertEqual(len(leaf_keys), len(set(leaf_keys)))  # no duplicates
 
     def test_fixed_schema_all_keys_present_when_empty(self):
         nested = structure_financials(FlatFinancialStatements())
-        self.assertEqual(len(_leaves(nested)), 104)
+        expected = len(FlatFinancialStatements.model_fields) - len(_INTERNAL_ONLY)
+        self.assertEqual(len(_leaves(nested)), expected)
 
     def test_values_land_in_correct_paths(self):
         flat = FlatFinancialStatements(revenue=5.0, total_assets=9.0, dividends_paid=-3.0,

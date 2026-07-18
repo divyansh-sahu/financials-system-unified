@@ -17,7 +17,8 @@ class ExtractionState(TypedDict, total=False):
 
     # [1] scan_document
     ocr_text: str
-    is_scanned: bool  # True = no native text layer; must be read by native PDF vision
+    is_scanned: bool       # True = no native text layer; must be read by native PDF vision
+    extraction_pdf: bytes  # subset PDF (located statement pages) for very large filings
 
     # [2] extract
     financial_statements: FlatFinancialStatements

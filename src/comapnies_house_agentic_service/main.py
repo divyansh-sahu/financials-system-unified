@@ -49,6 +49,8 @@ import logging
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 
+import fitz
+
 from document_processor.scanner import DocumentScanner
 from financials_core.schema import FlatFinancialStatements
 from .config import PROVIDER, build_llm
@@ -62,6 +64,11 @@ logger = logging.getLogger("companies_house_agentic")
 
 _PROMPTS_DIR = Path(__file__).parent / "prompts"
 _MIN_USABLE_CHARS = 50
+_TARGET_PAGE_THRESHOLD = 120          # above this, locate & send only the statement pages
+_TARGET_SIZE_THRESHOLD = 15 * 1024 * 1024  # 15 MB
+_FALLBACK_CAP = 120                   # if no statements located, cap to first N pages
+_MAX_PAGES = 1500                     # beyond this we refuse rather than grind for minutes
+_MAX_SIZE = 100 * 1024 * 1024        # 100 MB hard limit
 
 
 def _load_prompt(name: str) -> str:
@@ -71,7 +78,24 @@ def _load_prompt(name: str) -> str:
 # ── [1] scan_document ───────────────────────────────────────────────────────────
 
 def _scan_document(state: ExtractionState) -> dict:
-    index = DocumentScanner().scan_pdf(state["pdf_bytes"], include_words=False)
+    pdf_bytes = state["pdf_bytes"]
+    page_count = _page_count(pdf_bytes)
+
+    # Guard: refuse pathologically large filings rather than OCR for many minutes.
+    if page_count > _MAX_PAGES or len(pdf_bytes) > _MAX_SIZE:
+        raise ValueError(
+            f"Filing too large to process ({page_count} pages, "
+            f"{len(pdf_bytes) / 1_000_000:.0f} MB; limits {_MAX_PAGES} pages / "
+            f"{_MAX_SIZE // 1_000_000} MB)."
+        )
+
+    # Huge filings (bank/group reports, hundreds of pages) can't be sent whole — they
+    # blow past the model's size limits and hang. Locate just the statement pages and
+    # send only those. Normal-sized filings take the original whole-document path.
+    if page_count > _TARGET_PAGE_THRESHOLD or len(pdf_bytes) > _TARGET_SIZE_THRESHOLD:
+        return _scan_large_document(pdf_bytes, page_count)
+
+    index = DocumentScanner().scan_pdf(pdf_bytes, include_words=False)
     pages = {str(p.page_number): {"content": p.text} for p in index.pages}
     # A doc whose pages mostly required OCR is a scan. pytesseract mangles the figures
     # on scanned filings (turnover "2,300,584" comes out as "2 ose asa"), so those must
@@ -84,6 +108,43 @@ def _scan_document(state: ExtractionState) -> dict:
         "pdf_vision" if is_scanned else "text",
     )
     return {"ocr_text": json.dumps(pages, ensure_ascii=False), "is_scanned": is_scanned}
+
+
+def _scan_large_document(pdf_bytes: bytes, page_count: int) -> dict:
+    """Locate the statement pages in a very large filing and keep only those."""
+    from .page_targeting import page_texts, select_statement_pages, subset_pdf
+
+    n, texts, is_scanned = page_texts(pdf_bytes)
+    selected = select_statement_pages(texts, n)
+
+    if selected:
+        pages = {str(i + 1): {"content": texts.get(i, "")} for i in selected}
+        logger.info("scan_document: LARGE %d pages → located %d statement pages %s (scanned=%s)",
+                    n, len(selected), [i + 1 for i in selected], is_scanned)
+        return {
+            "ocr_text": json.dumps(pages, ensure_ascii=False),
+            "is_scanned": is_scanned,
+            "extraction_pdf": subset_pdf(pdf_bytes, selected),
+        }
+
+    # Locator found nothing — cap to the first N pages so we never send the whole thing.
+    capped = list(range(min(_FALLBACK_CAP, n)))
+    pages = {str(i + 1): {"content": texts.get(i, "")} for i in capped}
+    logger.info("scan_document: LARGE %d pages → no statements located, capped to first %d",
+                n, len(capped))
+    return {
+        "ocr_text": json.dumps(pages, ensure_ascii=False),
+        "is_scanned": is_scanned,
+        "extraction_pdf": subset_pdf(pdf_bytes, capped),
+    }
+
+
+def _page_count(pdf_bytes: bytes) -> int:
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        return doc.page_count
+    finally:
+        doc.close()
 
 
 # ── [2] extract ──────────────────────────────────────────────────────────────────
@@ -107,7 +168,8 @@ def _document_content(state: ExtractionState):
     """
     ocr_text = state.get("ocr_text", "")
     if state.get("is_scanned") or len(ocr_text) < _MIN_USABLE_CHARS:
-        return _pdf_content(state["pdf_bytes"])
+        # Use the located-pages subset if targeting trimmed a huge filing, else the full PDF.
+        return _pdf_content(state.get("extraction_pdf") or state["pdf_bytes"])
     return f"Page-by-page document text (JSON):\n\n{ocr_text}"
 
 

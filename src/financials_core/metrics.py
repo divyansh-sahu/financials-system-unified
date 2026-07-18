@@ -28,14 +28,23 @@ def derive(statements: FlatFinancialStatements) -> DerivedMetrics:
         gross_margin=_ratio(s.gross_profit, s.revenue),
         operating_margin=_ratio(s.operating_profit, s.revenue),
         net_margin=_ratio(s.net_income, s.revenue),
-        ebitda=s.ebitda if s.ebitda is not None else _sum(
-            s.operating_profit, s.depreciation, s.amortization,
-        ),
+        ebitda=_ebitda(s),
         free_cash_flow=s.free_cash_flow if s.free_cash_flow is not None else _diff(
             s.operating_cash_flow, s.capital_expenditure,
         ),
         total_debt=_sum(s.short_term_debt, s.current_portion_long_term_debt, s.long_term_debt),
     )
+
+
+def _ebitda(s: FlatFinancialStatements) -> float | None:
+    """Reported EBITDA if present; else EBIT + D&A. Returns None when there is no D&A
+    to add — EBITDA without depreciation/amortisation would just be EBIT, which is
+    misleading, so we don't fabricate it."""
+    if s.ebitda is not None:
+        return s.ebitda
+    if s.operating_profit is None or (s.depreciation is None and s.amortization is None):
+        return None
+    return s.operating_profit + (s.depreciation or 0) + (s.amortization or 0)
 
 
 def _ratio(numerator: float | None, denominator: float | None) -> float | None:
