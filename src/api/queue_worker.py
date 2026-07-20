@@ -47,6 +47,7 @@ def _services():
 
 
 def _process(job: dict) -> None:
+    global _active
     job_id = job["job_id"]
     try:
         edgar, ch = _services()
@@ -65,12 +66,12 @@ def _process(job: dict) -> None:
         logger.exception("job %s failed", job_id)
         job_store.update(job_id, status="failed", error=str(exc))
     finally:
-        global _active
         with _lock:
             _active -= 1
 
 
 def _loop() -> None:
+    global _active
     requeued = job_store.reset_running()
     if requeued:
         logger.info("startup: requeued %d stranded running job(s)", requeued)
