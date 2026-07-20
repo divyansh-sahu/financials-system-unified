@@ -1,8 +1,17 @@
+import logging
 import os
 import tempfile
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# Show the app's own INFO logs (scan/locate/extract/validate, queue worker, etc.).
+# Without this, Python's default WARNING level hides all pipeline progress and you only
+# see uvicorn's request lines. Level is overridable with LOG_LEVEL.
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
 
 print("[startup] ENV keys present:", [k for k in os.environ if k in {
     "CH_API_KEY", "SUPABASE_URL", "SUPABASE_SERVICE_KEY",
