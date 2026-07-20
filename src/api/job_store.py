@@ -30,9 +30,21 @@ _URL = os.environ.get("SUPABASE_URL", "")
 _KEY = os.environ.get("SUPABASE_SERVICE_KEY", "")
 _TABLE = "extraction_jobs"
 
+_CACHED: Optional[Client] = None
+
+
+def enabled() -> bool:
+    """True when Supabase is configured (no queue without it)."""
+    return bool(_URL and _KEY)
+
 
 def _client() -> Client:
-    return create_client(_URL, _KEY)
+    # One reused client — the queue worker polls every few seconds, so a fresh
+    # connection per call would be wasteful.
+    global _CACHED
+    if _CACHED is None:
+        _CACHED = create_client(_URL, _KEY)
+    return _CACHED
 
 
 def _now() -> str:
@@ -59,3 +71,57 @@ def get(job_id: str) -> Optional[dict]:
 def update(job_id: str, **fields) -> None:
     fields["updated_at"] = _now()
     _client().table(_TABLE).update(fields).eq("job_id", job_id).execute()
+
+
+def claim_next() -> Optional[dict]:
+    """Atomically take the oldest pending job and mark it running. None if queue empty.
+
+    The claim is a conditional update (status still 'pending'); if another worker got
+    there first the update returns no rows and we return None, so a job is never run twice.
+    """
+    res = (_client().table(_TABLE).select("*")
+           .eq("status", "pending").order("created_at").limit(1).execute())
+    if not res.data:
+        return None
+    job = res.data[0]
+    won = (_client().table(_TABLE)
+           .update({"status": "running", "updated_at": _now()})
+           .eq("job_id", job["job_id"]).eq("status", "pending").execute())
+    return job if won.data else None
+
+
+def reset_running() -> int:
+    """Requeue every 'running' job back to 'pending'. Called once at startup.
+
+    A single-instance worker means any job left 'running' was stranded by a restart/crash
+    (its thread is gone) — put it back in the queue so it re-runs instead of hanging.
+    """
+    res = (_client().table(_TABLE)
+           .update({"status": "pending", "updated_at": _now()})
+           .eq("status", "running").execute())
+    return len(res.data or [])
+
+
+def list_jobs(status: Optional[str] = None, limit: int = 100) -> list[dict]:
+    """Recent jobs (newest first), optionally filtered by status — for the monitor."""
+    q = (_client().table(_TABLE)
+         .select("job_id,company_id,report_id,status,error,created_at,updated_at")
+         .order("created_at", desc=True).limit(limit))
+    if status:
+        q = q.eq("status", status)
+    return q.execute().data or []
+
+
+def counts() -> dict:
+    """{status: count} across the whole table — the queue summary."""
+    rows = _client().table(_TABLE).select("status").execute().data or []
+    out: dict = {}
+    for r in rows:
+        out[r["status"]] = out.get(r["status"], 0) + 1
+    return out
+
+
+def delete(job_id: str) -> bool:
+    """Remove a job from the queue. True if a row was deleted."""
+    res = _client().table(_TABLE).delete().eq("job_id", job_id).execute()
+    return bool(res.data)

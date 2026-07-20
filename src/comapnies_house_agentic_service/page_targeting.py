@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 import fitz
@@ -32,6 +33,9 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger("companies_house_agentic")
+
+# OCR threads per job. Low by default so the queue can run 2 jobs at once on 1 GB RAM.
+_OCR_THREADS = max(1, int(os.environ.get("OCR_THREADS", "4")))
 
 _NATIVE_MIN_CHARS = 80          # below this a page is treated as scanned → OCR
 _RENDER_SCALE = 1.0            # locate only needs readable titles, not fidelity
@@ -79,7 +83,9 @@ def page_texts(pdf_bytes: bytes) -> tuple[int, dict[int, str], bool]:
     def _flush(batch: list[tuple[int, bytes]]) -> None:
         if not batch:
             return
-        with ThreadPoolExecutor(max_workers=8) as pool:
+        # Kept modest (not 8) so two jobs can OCR concurrently without OOM on a 1 GB box.
+        # Tune with OCR_THREADS.
+        with ThreadPoolExecutor(max_workers=_OCR_THREADS) as pool:
             for idx, txt in pool.map(_ocr_one, batch):
                 texts[idx] = txt
 

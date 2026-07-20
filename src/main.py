@@ -28,7 +28,7 @@ else:
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
-from api.routes import search, company, filing, edgar, ch
+from api.routes import search, company, filing, edgar, ch, extract
 
 app = FastAPI(
     title="Financial Data API",
@@ -60,3 +60,12 @@ app.include_router(company.router)
 app.include_router(filing.router)
 app.include_router(edgar.router)
 app.include_router(ch.router)
+app.include_router(extract.router)
+
+
+@app.on_event("startup")
+def _start_queue_worker():
+    # Start the background queue worker. Safe on an always-on host (the VM); it processes
+    # queued extractions with bounded concurrency and requeues jobs stranded by a restart.
+    from api import queue_worker
+    queue_worker.start()
