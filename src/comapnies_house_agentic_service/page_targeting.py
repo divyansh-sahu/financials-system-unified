@@ -38,7 +38,11 @@ logger = logging.getLogger("companies_house_agentic")
 _OCR_THREADS = max(1, int(os.environ.get("OCR_THREADS", "4")))
 
 _NATIVE_MIN_CHARS = 80          # below this a page is treated as scanned → OCR
-_RENDER_SCALE = 1.0            # locate only needs readable titles, not fidelity
+# Locate-pass render scale. The locate OCR only needs to read page *titles/headings* to
+# pick the statement pages — the actual figures are read at full quality by Gemini vision
+# on the selected pages, not from this OCR. So render smaller: OCR is CPU-bound and this
+# is the single biggest speed lever on a weak box (2-3x faster). Tune with RENDER_SCALE.
+_RENDER_SCALE = float(os.environ.get("RENDER_SCALE", "0.6"))
 _OCR_BATCH = 48                # render+OCR in batches to bound memory
 _SNIPPET_CHARS = 400          # per-page text sent to the locator model (title/header lives up top)
 _MAX_SELECTED = 30            # cap total pages sent on to vision extraction
