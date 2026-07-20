@@ -9,8 +9,12 @@ Approach:
   1. Get per-page text — native text where the page has a text layer, OCR otherwise.
      OCR runs across threads (pytesseract shells out to the tesseract binary, which
      releases the GIL), so hundreds of pages take seconds, not minutes.
-  2. Score each page by financial-statement keywords + numeric density.
-  3. Return the top pages plus their immediate neighbours (statement tables span pages).
+  2. Ask the model which pages hold the primary statements. Keyword/number scoring is
+     too brittle on scanned filings — OCR mangles the number tables, so the real
+     statement pages score low and get missed. The model reads the page text in context
+     (titles, headers, structure) and identifies the statements reliably, garbled numbers
+     and all. It's one cheap text-only call.
+  3. Return those pages plus their immediate neighbours (statement tables span pages).
 
 For scanned pages the OCR text is only used to *locate* — the actual figures are read
 by the model from the page images, so garbled OCR numbers don't matter here.
@@ -19,34 +23,44 @@ by the model from the page images, so garbled OCR numbers don't matter here.
 from __future__ import annotations
 
 import io
-import re
+import logging
 from concurrent.futures import ThreadPoolExecutor
 
 import fitz
 import pytesseract
 from PIL import Image
+from pydantic import BaseModel, Field
 
-_STATEMENT_KEYWORDS = (
-    "balance sheet", "statement of financial position",
-    "profit and loss account", "income statement",
-    "statement of comprehensive income", "statement of profit or loss",
-    "cash flow statement", "statement of cash flows", "statement of cash flow",
-    "total assets", "total equity", "net assets", "shareholders' funds",
-    "turnover", "profit before tax", "operating profit",
-    "net current assets", "called up share capital", "net cash",
-)
-_NOTES_KEYWORDS = (
-    "notes to the financial statements", "notes to the accounts",
-    "accounting policies", "notes forming part",
-)
-_NUMBER = re.compile(r"\d[\d,.]{2,}")
+logger = logging.getLogger("companies_house_agentic")
+
 _NATIVE_MIN_CHARS = 80          # below this a page is treated as scanned → OCR
 _RENDER_SCALE = 1.0            # locate only needs readable titles, not fidelity
 _OCR_BATCH = 48                # render+OCR in batches to bound memory
-_MIN_KEYWORDS = 1
-_MIN_NUMBERS = 6
-_MAX_STATEMENT_PAGES = 18      # cap the primary-statement selection
-_MAX_NOTES_PAGES = 12         # cap the trailing notes selection
+_SNIPPET_CHARS = 400          # per-page text sent to the locator model (title/header lives up top)
+_MAX_SELECTED = 30            # cap total pages sent on to vision extraction
+
+_LOCATOR_SYSTEM = """You are given the OCR'd text of every page of a UK company's annual report. \
+The numbers are often garbled by OCR — ignore that; use the page titles, headings and structure.
+
+Identify the pages that contain the PRIMARY FINANCIAL STATEMENTS of the reporting company:
+- Balance Sheet / Statement of Financial Position
+- Income Statement / Profit and Loss Account / Statement of Comprehensive Income
+- Cash Flow Statement
+- Statement of Changes in Equity
+
+Also include the pages of NOTES to the financial statements that break those lines down
+(debt, leases, provisions, tax, segment analysis) — up to ~12 note pages.
+
+If the report has both CONSOLIDATED / GROUP statements and PARENT-COMPANY-ONLY statements,
+include the consolidated/group ones (and prefer them).
+
+Return the 1-indexed page numbers only. Do not include the contents page, auditor's report,
+directors' report, or strategic report unless a primary statement is printed on that page."""
+
+
+class _StatementPages(BaseModel):
+    """Page numbers (1-indexed) of the primary financial statements and their notes."""
+    pages: list[int] = Field(default_factory=list)
 
 
 def page_texts(pdf_bytes: bytes) -> tuple[int, dict[int, str], bool]:
@@ -95,51 +109,47 @@ def _ocr_one(item: tuple[int, bytes]) -> tuple[int, str]:
 
 
 def select_statement_pages(texts: dict[int, str], page_count: int) -> list[int] | None:
-    """Return the pages worth sending to the model, or None if no statements found.
+    """Ask the model which pages hold the primary statements. None if it finds none.
 
-    Selection = the primary-statement pages (+ their neighbours, since tables span
-    pages) plus a capped run of the notes pages that follow them. Pages that mention
-    "consolidated" are boosted so a group's consolidated statements win over the
-    parent-only ones.
+    Returns the located pages plus their immediate neighbours (tables span pages),
+    0-indexed, capped at ``_MAX_SELECTED``. Raises nothing the caller must handle —
+    on any locator error it returns None so the caller can decide (we treat "couldn't
+    locate" as needs-review rather than guessing).
     """
-    scores: dict[int, int] = {}
-    for i in range(page_count):
-        low = texts.get(i, "").lower()
-        keywords = sum(1 for k in _STATEMENT_KEYWORDS if k in low)
-        numbers = len(_NUMBER.findall(low))
-        if keywords >= _MIN_KEYWORDS and numbers >= _MIN_NUMBERS:
-            score = keywords * 100 + min(numbers, 60)
-            if "consolidated" in low or "group" in low:
-                score += 250      # prefer consolidated/group statements over parent-only
-            scores[i] = score
+    from langchain_core.messages import HumanMessage, SystemMessage
+    from .config import build_llm
 
-    if not scores:
+    # One compact line per page: "[p12] <first 400 chars>". The statement title and
+    # column headers live at the top of the page, so the head is enough to identify it.
+    lines = []
+    for i in range(page_count):
+        snippet = " ".join(texts.get(i, "").split())[:_SNIPPET_CHARS]
+        lines.append(f"[p{i + 1}] {snippet}")
+    document = "\n".join(lines)
+
+    try:
+        chain = build_llm().with_structured_output(_StatementPages)
+        located = chain.invoke([
+            SystemMessage(content=_LOCATOR_SYSTEM),
+            HumanMessage(content=document),
+        ])
+    except Exception:
+        logger.exception("select_statement_pages: locator LLM call failed")
         return None
 
-    top = sorted(scores, key=lambda i: -scores[i])[:_MAX_STATEMENT_PAGES]
-    statement_pages: set[int] = set()
-    for i in top:
-        for j in (i - 1, i, i + 1):        # tables span pages
+    # Model returns 1-indexed page numbers → 0-indexed, keep only valid ones.
+    pages = {p - 1 for p in located.pages if 1 <= p <= page_count}
+    if not pages:
+        return None
+
+    # Neighbours: a statement table or its column of figures can spill onto the next page.
+    selected: set[int] = set()
+    for p in pages:
+        for j in (p - 1, p, p + 1):
             if 0 <= j < page_count:
-                statement_pages.add(j)
+                selected.add(j)
 
-    # Notes: the numeric pages immediately following each statement break down the
-    # statement lines (debt, leases, provisions). Anchor to every statement page so a
-    # group's notes are caught even when consolidated and parent statements are apart.
-    notes: set[int] = set()
-    for s in sorted(statement_pages):
-        for i in range(s + 1, min(s + 1 + 6, page_count)):
-            if i in statement_pages or i in notes:
-                continue
-            low = texts.get(i, "").lower()
-            if any(k in low for k in _NOTES_KEYWORDS) or len(_NUMBER.findall(low)) >= _MIN_NUMBERS:
-                notes.add(i)
-            if len(notes) >= _MAX_NOTES_PAGES:
-                break
-        if len(notes) >= _MAX_NOTES_PAGES:
-            break
-
-    return sorted(statement_pages | notes)
+    return sorted(selected)[:_MAX_SELECTED]
 
 
 def subset_pdf(pdf_bytes: bytes, page_indices: list[int]) -> bytes:

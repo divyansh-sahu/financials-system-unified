@@ -55,7 +55,7 @@ from document_processor.scanner import DocumentScanner
 from financials_core.schema import FlatFinancialStatements
 from .config import PROVIDER, build_llm
 from financials_core.metrics import derive
-from financials_core.output import FinancialExtractionResult, build_result
+from financials_core.output import FinancialExtractionResult, build_result, needs_review_result
 from financials_core.scaling import apply_scale
 from .state import ExtractionState
 from financials_core.validators import ValidationIssue, ValidationResult, validate
@@ -66,9 +66,17 @@ _PROMPTS_DIR = Path(__file__).parent / "prompts"
 _MIN_USABLE_CHARS = 50
 _TARGET_PAGE_THRESHOLD = 120          # above this, locate & send only the statement pages
 _TARGET_SIZE_THRESHOLD = 15 * 1024 * 1024  # 15 MB
-_FALLBACK_CAP = 120                   # if no statements located, cap to first N pages
 _MAX_PAGES = 1500                     # beyond this we refuse rather than grind for minutes
 _MAX_SIZE = 100 * 1024 * 1024        # 100 MB hard limit
+
+
+class StatementsNotFound(Exception):
+    """Raised when the locator can't find the statement pages in a large filing.
+
+    Caught in extract() and turned into a NEEDS_REVIEW result — distinct from a crash
+    (FAILED), so callers can tell "we couldn't locate the statements" apart from "the
+    pipeline errored".
+    """
 
 
 def _load_prompt(name: str) -> str:
@@ -117,25 +125,21 @@ def _scan_large_document(pdf_bytes: bytes, page_count: int) -> dict:
     n, texts, is_scanned = page_texts(pdf_bytes)
     selected = select_statement_pages(texts, n)
 
-    if selected:
-        pages = {str(i + 1): {"content": texts.get(i, "")} for i in selected}
-        logger.info("scan_document: LARGE %d pages → located %d statement pages %s (scanned=%s)",
-                    n, len(selected), [i + 1 for i in selected], is_scanned)
-        return {
-            "ocr_text": json.dumps(pages, ensure_ascii=False),
-            "is_scanned": is_scanned,
-            "extraction_pdf": subset_pdf(pdf_bytes, selected),
-        }
+    if not selected:
+        # No statements located. Don't guess by blindly sending the first N pages — that
+        # produces confident-looking garbage. Signal needs-review so the caller can retry
+        # or hand off to a human. (Not cached, so a retry re-runs cleanly.)
+        raise StatementsNotFound(
+            f"Could not locate the financial-statement pages in this {n}-page filing."
+        )
 
-    # Locator found nothing — cap to the first N pages so we never send the whole thing.
-    capped = list(range(min(_FALLBACK_CAP, n)))
-    pages = {str(i + 1): {"content": texts.get(i, "")} for i in capped}
-    logger.info("scan_document: LARGE %d pages → no statements located, capped to first %d",
-                n, len(capped))
+    pages = {str(i + 1): {"content": texts.get(i, "")} for i in selected}
+    logger.info("scan_document: LARGE %d pages → located %d statement pages %s (scanned=%s)",
+                n, len(selected), [i + 1 for i in selected], is_scanned)
     return {
         "ocr_text": json.dumps(pages, ensure_ascii=False),
         "is_scanned": is_scanned,
-        "extraction_pdf": subset_pdf(pdf_bytes, capped),
+        "extraction_pdf": subset_pdf(pdf_bytes, selected),
     }
 
 
@@ -288,6 +292,9 @@ def extract(pdf_bytes: bytes, company_name: str, period_end: str = "") -> Financ
             "period_end": period_end,
             "reviewed": False,
         })
+    except StatementsNotFound as exc:  # locator couldn't find the statements — needs a human
+        logger.warning("extract: %s", exc)
+        return needs_review_result(str(exc))
     except Exception as exc:  # provider error, unreadable PDF, etc. — never crash the caller
         logger.exception("extract: pipeline failed for company=%r", company_name)
         return _failed_result(f"Extraction pipeline error: {exc}")

@@ -17,7 +17,7 @@ from . import schema
 from .canonical import structure_financials
 from .metrics import DerivedMetrics
 from .schema import FlatFinancialStatements
-from .validators import ValidationResult
+from .validators import ValidationIssue, ValidationResult
 
 # The handful of fields that make an extraction meaningful. Confidence and status
 # are judged against these, not against all 100 fields (most are legitimately absent
@@ -35,7 +35,10 @@ _MIN_CORE_FOR_PARTIAL = 3
 
 
 class FinancialExtractionResult(BaseModel):
-    status: Literal["SUCCESS", "PARTIAL", "FAILED"]
+    # NEEDS_REVIEW: the pipeline couldn't reliably do its job (e.g. the statement pages
+    # in a large scanned filing couldn't be located) — distinct from FAILED (an error)
+    # and from PARTIAL (we extracted, but some fields are missing). A human should look.
+    status: Literal["SUCCESS", "PARTIAL", "FAILED", "NEEDS_REVIEW"]
     confidence: float = Field(description="Fraction of core fields extracted, 0.0–1.0.")
     reviewed: bool = Field(description="Whether the review agent revised the first pass.")
     financials: dict = Field(default_factory=dict, description="Nested canonical statements.")
@@ -82,4 +85,29 @@ def build_result(
         validation=validation,
         missing_fields=missing_fields,
         warnings=warnings,
+    )
+
+
+def needs_review_result(reason: str) -> FinancialExtractionResult:
+    """Build a well-formed NEEDS_REVIEW result — the pipeline couldn't reliably extract.
+
+    Used instead of guessing (e.g. blindly sending the first N pages) when we can't
+    locate the statements. Returns the empty canonical shape so callers see a uniform
+    object, with the reason in ``warnings``.
+    """
+    from .metrics import derive
+
+    empty = FlatFinancialStatements()
+    validation = ValidationResult(
+        passed=False, issues=[ValidationIssue(field="locator", message=reason)]
+    )
+    return FinancialExtractionResult(
+        status="NEEDS_REVIEW",
+        confidence=0.0,
+        reviewed=False,
+        financials=structure_financials(empty),
+        derived_metrics=derive(empty),
+        validation=validation,
+        missing_fields=list(_IMPORTANT_FIELDS),
+        warnings=[reason],
     )

@@ -4,6 +4,8 @@ ChService — public interface for all Companies House data operations.
 This is the only class API routes need to import.
 """
 
+import logging
+
 from config import COMPANIES_HOUSE, ALL_FIELDS
 from .extraction.config import API_KEY as LLM_API_KEY, PROVIDER as LLM_PROVIDER
 from .models import (
@@ -18,6 +20,8 @@ from .extractor import ChExtractor
 from .extraction.pdf_extractor import PdfFinancialExtractor
 from . import builder
 
+
+logger = logging.getLogger("companies_house")
 
 _ACCOUNTS_TYPES = COMPANIES_HOUSE["accounts_types"]
 
@@ -376,7 +380,15 @@ class ChService:
         pdf_bytes = self._ep.document_pdf(fil.document_id)
         result    = agentic_extract(pdf_bytes, company_name=profile.name, period_end=fil.period_end or "")
         response  = {**envelope, **result.model_dump()}
-        cache.store(transaction_id, "companies_house", n, fil.period_end or "", response)
+
+        # Only cache extractions worth reusing. A FAILED (pipeline error) or NEEDS_REVIEW
+        # (couldn't locate the statements) result is not a stable answer — caching it would
+        # pin the filing to that bad outcome forever. Leaving it uncached lets the next
+        # request re-run (the LLM is non-deterministic; a retry may succeed).
+        if result.status not in ("FAILED", "NEEDS_REVIEW"):
+            cache.store(transaction_id, "companies_house", n, fil.period_end or "", response)
+        else:
+            logger.info("get_filing_financials_agentic: %s not cached (status=%s)", transaction_id, result.status)
         return response
 
     def get_raw_filing(self, number: str, transaction_id: str) -> dict | None:
