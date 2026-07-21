@@ -237,8 +237,7 @@ class EdgarService:
         """
         from sources.sec.canonical_mapper import to_canonical
         from core.validators import validate
-        from core.metrics import derive
-        from core.output import build_result
+        from core.output import build_reconciled_result
 
         accn  = normalise_accn(accession_id)
         raw   = self._ep.company_facts(cik)
@@ -263,7 +262,9 @@ class EdgarService:
                                   period_end=period_end, filed_date=filed_date,
                                   currency=currency, standard=standard)
         validation = validate(flat, expected_company_name=name)
-        result     = build_result(flat, validation, derive(flat), reviewed=False)
+        # If validation fails, the reconcile plugin (opt-in) re-reads the XBRL snapshot — the
+        # full set of tags+values for this filing — to fix what the static tag map missed.
+        result = build_reconciled_result(flat, validation, source="edgar", raw=snapshot, company_name=name)
 
         # Filing identity only — download/view links have their own endpoints.
         envelope = {

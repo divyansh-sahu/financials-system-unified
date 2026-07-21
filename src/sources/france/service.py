@@ -7,13 +7,12 @@ documents → Gemini) is a later addition.
 
 from __future__ import annotations
 
-from core.metrics import derive
-from core.output import build_result
+from core.output import build_reconciled_result
 from core.scaling import apply_scale
 from core.validators import validate
 
 from .client import InpiClient
-from .mapper import map_bilan
+from .mapper import map_bilan, raw_codes
 
 
 class FranceService:
@@ -72,11 +71,15 @@ class FranceService:
             return None
 
         name = bs.get("denomination", "")
-        flat = map_bilan(bs.get("bilanSaisi", {}), company_name=name)
+        bilan_saisi = bs.get("bilanSaisi", {})
+        flat = map_bilan(bilan_saisi, company_name=name)
         scaled = apply_scale(flat)
         validation = validate(scaled)
-        derived = derive(scaled)
-        result = build_result(statements=scaled, validation=validation, derived=derived, reviewed=False)
+        # On validation failure, the reconcile plugin (opt-in) re-reads the flattened liasse
+        # codes to correct what the deterministic code map missed.
+        result = build_reconciled_result(
+            scaled, validation, source="france", raw=raw_codes(bilan_saisi), company_name=name,
+        )
 
         envelope = {
             "company_id":   f"fra-{siren}",

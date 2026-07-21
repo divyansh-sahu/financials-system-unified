@@ -94,6 +94,13 @@ def _flatten(bilan_saisi: dict, bilan_type: str) -> dict[str, int]:
     return out
 
 
+def raw_codes(bilan_saisi: dict) -> dict[str, int]:
+    """Current-year value of every liasse code, flattened — the compact raw view handed to
+    the reconcile plugin when validation fails (spares the LLM the per-page column rules)."""
+    btype = bilan_saisi.get("bilan", {}).get("identite", {}).get("codeTypeBilan", "C")
+    return _flatten(bilan_saisi, btype)
+
+
 def map_bilan(bilan_saisi: dict, company_name: str = "") -> FlatFinancialStatements:
     ident = bilan_saisi.get("bilan", {}).get("identite", {})
     btype = ident.get("codeTypeBilan", "C")

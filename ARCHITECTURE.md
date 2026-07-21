@@ -31,6 +31,7 @@ validates, derives metrics, and converts it into the **nested canonical output**
 | **The final output schema** (what a caller receives) | `core/output.py` (`FinancialExtractionResult`) + `core/canonical.py` (nested `Metadata`/`BalanceSheet`/`IncomeStatement`/`CashFlowStatement`) |
 | **The final conversion** (flat → nested) | `core/canonical.py` → `structure_financials()`, then `core/output.py` → `build_result()` |
 | The intermediate (flat) schema every adapter fills | `core/schema.py` (`FlatFinancialStatements`) |
+| The **LLM fallback** when a deterministic source fails validation | `core/reconcile/` (opt-in via `ENABLE_LLM_RECONCILE`; see its README) |
 | How **US** is mapped | `sources/sec/canonical_mapper.py` (+ `gaap_extractor.py`, `taxonomy/`) |
 | How **UK** is extracted | `sources/uk/agentic/` (LangGraph: scan → extract → validate → review → normalize); `sources/uk/service.py` is the adapter |
 | How **France** is mapped | `sources/france/mapper.py` (INPI liasse codes → canonical) |

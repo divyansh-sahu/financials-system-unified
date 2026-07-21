@@ -41,6 +41,8 @@ class FinancialExtractionResult(BaseModel):
     status: Literal["SUCCESS", "PARTIAL", "FAILED", "NEEDS_REVIEW"]
     confidence: float = Field(description="Fraction of core fields extracted, 0.0–1.0.")
     reviewed: bool = Field(description="Whether the review agent revised the first pass.")
+    reconciled: bool = Field(default=False, description="Whether the LLM reconcile plugin corrected a failed deterministic extraction.")
+    reconciled_fields: list[str] = Field(default_factory=list, description="Fields the reconcile plugin changed.")
     financials: dict = Field(default_factory=dict, description="Nested canonical statements.")
     derived_metrics: DerivedMetrics
     validation: ValidationResult
@@ -53,6 +55,8 @@ def build_result(
     validation: ValidationResult,
     derived: DerivedMetrics,
     reviewed: bool,
+    reconciled: bool = False,
+    reconciled_fields: list[str] | None = None,
 ) -> FinancialExtractionResult:
     data = statements.model_dump()
 
@@ -71,6 +75,11 @@ def build_result(
     warnings: list[str] = []
     if reviewed:
         warnings.append("First-pass extraction was revised by the review agent.")
+    if reconciled:
+        warnings.append(
+            "Deterministic extraction failed validation and was corrected by the LLM reconcile "
+            f"plugin (fields: {', '.join(reconciled_fields or []) or 'none'})."
+        )
     if all(data.get(f) is None for f in schema.CASH_FLOW_FIELDS):
         warnings.append("Cash flow statement was not extracted.")
     for issue in validation.issues:
@@ -80,12 +89,49 @@ def build_result(
         status=status,
         confidence=confidence,
         reviewed=reviewed,
+        reconciled=reconciled,
+        reconciled_fields=reconciled_fields or [],
         financials=structure_financials(statements),
         derived_metrics=derived,
         validation=validation,
         missing_fields=missing_fields,
         warnings=warnings,
     )
+
+
+def build_reconciled_result(
+    statements: FlatFinancialStatements,
+    validation: ValidationResult,
+    source: str,
+    raw: dict,
+    company_name: str = "",
+) -> FinancialExtractionResult:
+    """Deterministic result for the structured sources (SEC, France), with the LLM reconcile
+    plugin as a fallback when validation fails. The single place the fallback policy lives.
+
+    - validation passes  → normal deterministic result (no LLM, unchanged behaviour).
+    - fails, plugin off   → normal result (PARTIAL) — the plugin is strictly opt-in.
+    - fails, plugin fixes it → result on the corrected data, ``reconciled=True``.
+    - fails, plugin can't (error or still-invalid output) → NEEDS_REVIEW, NO numbers shipped.
+    """
+    from .metrics import derive
+    from . import reconcile as _reconcile
+
+    if validation.passed or not _reconcile.enabled():
+        return build_result(statements, validation, derive(statements), reviewed=False)
+
+    rec = _reconcile.reconcile(statements, validation, source=source, raw=raw, company_name=company_name)
+    if rec.resolved:
+        return build_result(
+            rec.flat, rec.validation, derive(rec.flat), reviewed=False,
+            reconciled=True, reconciled_fields=rec.changed_fields,
+        )
+
+    # Corrected output still fails (or the LLM errored) — never ship unverified numbers.
+    detail = f"reconcile error: {rec.error}" if rec.error else \
+        "LLM reconciliation could not produce a validated result"
+    issues = "; ".join(f"{i.field}: {i.message}" for i in validation.issues)
+    return needs_review_result(f"Deterministic extraction failed validation; {detail}. {issues}")
 
 
 def needs_review_result(reason: str) -> FinancialExtractionResult:
