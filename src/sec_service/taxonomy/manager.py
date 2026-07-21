@@ -1,5 +1,8 @@
 import json
+import logging
 from pathlib import Path
+
+logger = logging.getLogger("sec_service")
 
 TAXONOMY_DIR  = Path(__file__).parent
 _DATA_FILE    = TAXONOMY_DIR / "gaap" / "data.json"
@@ -11,16 +14,27 @@ _ifrs_raw_data: dict[str, dict] | None = None
 
 
 def _load_raw() -> dict[str, dict]:
+    # data.json (taxonomy tag popularity per year) is OPTIONAL — it only re-sorts and
+    # auto-expands the curated map.py tags. If it's absent, extraction falls back to the
+    # curated map.py order, so we degrade gracefully instead of crashing.
     global _raw_data
     if _raw_data is None:
-        _raw_data = json.loads(_DATA_FILE.read_text(encoding="utf-8"))
+        try:
+            _raw_data = json.loads(_DATA_FILE.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            logger.warning("taxonomy %s missing — using curated map.py tags only", _DATA_FILE.name)
+            _raw_data = {}
     return _raw_data
 
 
 def _load_ifrs_raw() -> dict[str, dict]:
     global _ifrs_raw_data
     if _ifrs_raw_data is None:
-        _ifrs_raw_data = json.loads(_IFRS_FILE.read_text(encoding="utf-8"))
+        try:
+            _ifrs_raw_data = json.loads(_IFRS_FILE.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            logger.warning("taxonomy %s missing — using curated map.py tags only", _IFRS_FILE.name)
+            _ifrs_raw_data = {}
     return _ifrs_raw_data
 
 
@@ -39,10 +53,11 @@ def taxonomy_for_year(fiscal_year: int) -> "TaxonomyManager":
     Prefers exact match, then nearest older year, then oldest available.
     """
     years = available_years()
-    if not years:
-        raise FileNotFoundError(f"Taxonomy data not found: {_DATA_FILE}")
-    candidates = [y for y in years if y <= fiscal_year]
-    best = max(candidates) if candidates else min(years)
+    if years:
+        candidates = [y for y in years if y <= fiscal_year]
+        best = max(candidates) if candidates else min(years)
+    else:
+        best = 0        # no data.json → empty manager, extraction uses curated map.py tags
     if best not in _manager_cache:
         _manager_cache[best] = TaxonomyManager(year=best, ifrs=False)
     return _manager_cache[best]
@@ -60,10 +75,11 @@ def ifrs_taxonomy(fiscal_year: int = 2025) -> "TaxonomyManager":
     Mirrors the behaviour of taxonomy_for_year() for US-GAAP.
     """
     years = available_ifrs_years()
-    if not years:
-        raise FileNotFoundError(f"IFRS taxonomy data not found: {_IFRS_FILE}")
-    candidates = [y for y in years if y <= fiscal_year]
-    best = max(candidates) if candidates else min(years)
+    if years:
+        candidates = [y for y in years if y <= fiscal_year]
+        best = max(candidates) if candidates else min(years)
+    else:
+        best = 0        # no ifrs data.json → empty manager, extraction uses curated map.py tags
     if best not in _ifrs_manager_cache:
         _ifrs_manager_cache[best] = TaxonomyManager(year=best, ifrs=True)
     return _ifrs_manager_cache[best]
@@ -82,11 +98,11 @@ class TaxonomyManager:
         else:
             raw      = _load_raw()
             datafile = _DATA_FILE
-        year_str = str(year)
-        if year_str not in raw:
-            raise KeyError(f"Year {year} not found in {datafile.name}")
         self.year  = year
         self.ifrs  = ifrs
+        # Missing year/data → empty index. get_tags() then returns the candidate map.py
+        # tags unchanged (all treated as "unknown"), so extraction still works.
+        year_data = raw.get(str(year), {})
         # _index: {tag: {prefix, filer_count, deprecated}}
         self._index: dict[str, dict] = {
             name: {
@@ -94,7 +110,7 @@ class TaxonomyManager:
                 "filer_count": entry.get("fc", 0),
                 "deprecated":  entry.get("d", False),
             }
-            for name, entry in raw[year_str].items()
+            for name, entry in year_data.items()
         }
 
     def validate(self, tag: str) -> bool:
