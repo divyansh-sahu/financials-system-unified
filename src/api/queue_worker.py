@@ -39,8 +39,8 @@ _started = False
 def _services():
     global _edgar_svc, _ch_svc
     if _edgar_svc is None:
-        from sec_service.service import EdgarService
-        from companies_house_service.service import ChService
+        from sources.sec.service import EdgarService
+        from sources.uk.service import ChService
         _edgar_svc = EdgarService()
         _ch_svc = ChService()
     return _edgar_svc, _ch_svc

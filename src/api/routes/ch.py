@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from api.id_router import parse_id
-from companies_house_service.service import ChService
+from sources.uk.service import ChService
 
 router = APIRouter(prefix="/ch", tags=["3. Companies House (UK-specific)"])
 

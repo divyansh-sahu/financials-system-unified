@@ -1,7 +1,7 @@
 """Abstract interface that every data source must implement."""
 
 from abc import ABC, abstractmethod
-from sec_service.models import FilingFinancials
+from sources.sec.models import FilingFinancials
 
 
 class BaseSource(ABC):

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from api.id_router import parse_id
-from sec_service.service import EdgarService
+from sources.sec.service import EdgarService
 
 router = APIRouter(prefix="/edgar", tags=["2. Edgar (SEC-specific)"])
 

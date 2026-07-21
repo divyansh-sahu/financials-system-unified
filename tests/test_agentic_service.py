@@ -1,4 +1,4 @@
-"""Unit tests for the deterministic parts of comapnies_house_agentic_service.
+"""Unit tests for the deterministic parts of sources.uk.agentic.
 
 No LLM / network / API key required — these cover scaling, the flat→nested mapper,
 the validator, derived metrics and the result builder. Run from src/:
@@ -8,13 +8,13 @@ the validator, derived metrics and the result builder. Run from src/:
 
 import unittest
 
-from financials_core.schema import FlatFinancialStatements
-from financials_core.canonical import structure_financials
-from financials_core.scaling import apply_scale, MONETARY_FIELDS
-from financials_core.validators import validate
-from financials_core.metrics import derive
-from financials_core.output import build_result, FinancialExtractionResult
-from comapnies_house_agentic_service.main import extract
+from core.schema import FlatFinancialStatements
+from core.canonical import structure_financials
+from core.scaling import apply_scale, MONETARY_FIELDS
+from core.validators import validate
+from core.metrics import derive
+from core.output import build_result, FinancialExtractionResult
+from sources.uk.agentic.main import extract
 
 
 def _leaves(d: dict) -> dict:

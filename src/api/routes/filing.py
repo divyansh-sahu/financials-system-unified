@@ -5,8 +5,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from api.id_router import parse_id
 from api import job_store
-from sec_service.service import EdgarService
-from companies_house_service.service import ChService
+from sources.sec.service import EdgarService
+from sources.uk.service import ChService
 
 router = APIRouter()
 
@@ -63,7 +63,7 @@ async def get_filing_financials(
         if refresh:
             # The background worker always reads the cache; drop the entry first so a
             # ?refresh=true on a large filing actually re-extracts instead of re-serving it.
-            from companies_house_service import cache
+            from sources.uk import cache
             await run_in_threadpool(cache.delete, report_id)
         try:
             job_id = await run_in_threadpool(job_store.create, company_id, report_id)

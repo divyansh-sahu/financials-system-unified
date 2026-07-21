@@ -3,7 +3,7 @@ import unittest
 
 import fitz
 
-from document_processor.scanner import DocumentScanner
+from sources.uk.document_processor.scanner import DocumentScanner
 
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -4,8 +4,8 @@ from fastapi.concurrency import run_in_threadpool
 from api.id_router import parse_id
 from api.normalize import normalise_search_result
 from models.responses import SearchResult
-from sec_service.service import EdgarService
-from companies_house_service.service import ChService
+from sources.sec.service import EdgarService
+from sources.uk.service import ChService
 
 router = APIRouter()
 
