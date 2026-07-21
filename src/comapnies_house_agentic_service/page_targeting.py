@@ -25,6 +25,7 @@ from __future__ import annotations
 import io
 import logging
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import fitz
@@ -75,6 +76,7 @@ def page_texts(pdf_bytes: bytes) -> tuple[int, dict[int, str], bool]:
     """Return (page_count, {page_index: text}, is_scanned).
 
     Native-text pages are read directly; scanned pages are OCR'd in parallel batches.
+    Logs a render/OCR timing breakdown — the locate pass is the slow part on a weak box.
     """
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     n = doc.page_count
@@ -83,15 +85,20 @@ def page_texts(pdf_bytes: bytes) -> tuple[int, dict[int, str], bool]:
     texts: dict[int, str] = {}
     ocr_batch: list[tuple[int, bytes]] = []
     ocr_count = 0
+    render_s = 0.0
+    ocr_s = 0.0
 
     def _flush(batch: list[tuple[int, bytes]]) -> None:
+        nonlocal ocr_s
         if not batch:
             return
+        t = time.perf_counter()
         # Kept modest (not 8) so two jobs can OCR concurrently without OOM on a 1 GB box.
         # Tune with OCR_THREADS.
         with ThreadPoolExecutor(max_workers=_OCR_THREADS) as pool:
             for idx, txt in pool.map(_ocr_one, batch):
                 texts[idx] = txt
+        ocr_s += time.perf_counter() - t
 
     try:
         for i in range(n):
@@ -100,7 +107,9 @@ def page_texts(pdf_bytes: bytes) -> tuple[int, dict[int, str], bool]:
                 texts[i] = native
                 continue
             ocr_count += 1
+            t = time.perf_counter()
             png = doc[i].get_pixmap(matrix=matrix, colorspace=fitz.csRGB, alpha=False).tobytes("png")
+            render_s += time.perf_counter() - t
             ocr_batch.append((i, png))
             if len(ocr_batch) >= _OCR_BATCH:
                 _flush(ocr_batch)
@@ -109,6 +118,9 @@ def page_texts(pdf_bytes: bytes) -> tuple[int, dict[int, str], bool]:
     finally:
         doc.close()
 
+    per_page = (ocr_s / ocr_count) if ocr_count else 0.0
+    logger.info("page_texts: %d pages (native=%d, ocr=%d) | render=%.1fs ocr=%.1fs (%.2fs/pg) scale=%.2f threads=%d",
+                n, n - ocr_count, ocr_count, render_s, ocr_s, per_page, _RENDER_SCALE, _OCR_THREADS)
     is_scanned = ocr_count > (n - ocr_count)
     return n, texts, is_scanned
 
@@ -138,11 +150,14 @@ def select_statement_pages(texts: dict[int, str], page_count: int) -> list[int] 
     document = "\n".join(lines)
 
     try:
+        t = time.perf_counter()
         chain = build_llm().with_structured_output(_StatementPages)
         located = chain.invoke([
             SystemMessage(content=_LOCATOR_SYSTEM),
             HumanMessage(content=document),
         ])
+        logger.info("select_statement_pages: locate LLM call %.1fs → %d pages",
+                    time.perf_counter() - t, len(located.pages))
     except Exception:
         logger.exception("select_statement_pages: locator LLM call failed")
         return None
