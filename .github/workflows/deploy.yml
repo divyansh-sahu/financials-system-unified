@@ -1,0 +1,33 @@
+name: Deploy to VM
+
+# Auto-deploy on every push to cloud-run, plus a manual "Run workflow" button.
+on:
+  push:
+    branches: [cloud-run]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    # Runs on the self-hosted runner installed on the VM, so build/run happen locally.
+    runs-on: self-hosted
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t financials-api .
+
+      - name: Restart container
+        run: |
+          docker rm -f financials || true
+          # Bind to localhost:8000 only — Caddy owns 80/443 and reverse-proxies to it.
+          docker run -d --restart unless-stopped -p 127.0.0.1:8000:8000 \
+            --env-file "$HOME/financials-system-unified/.env" \
+            -v "$HOME/financials-system-unified/gcp-credentials.json:/creds/gcp.json:ro" \
+            -e GOOGLE_APPLICATION_CREDENTIALS=/creds/gcp.json \
+            --name financials financials-api
+
+      - name: Show recent logs
+        run: |
+          sleep 5
+          docker logs --tail 20 financials
