@@ -39,6 +39,29 @@ MONETARY_FIELDS = tuple(
     if f not in _NON_SCALED
 )
 
+# Assets and liabilities are always positive amounts — but UK balance sheets often use
+# the "net assets" format where liabilities are shown as deductions (bracketed negatives),
+# and the model faithfully reports them negative. We *know* the sign, so force these to
+# magnitude: the output is consistent (never -858 one call, +858 the next) and the
+# reconciliation identities hold. Equity, profits and cash flows are left alone — those
+# can genuinely be negative (deficits, losses, outflows).
+_ALWAYS_POSITIVE = (
+    # assets
+    "cash_and_equivalents", "restricted_cash", "short_term_investments", "accounts_receivable",
+    "notes_receivable", "inventory", "assets_held_for_sale", "prepaid_expenses",
+    "other_current_assets", "total_current_assets", "property_plant_equipment",
+    "right_of_use_assets", "investment_property", "goodwill", "intangible_assets",
+    "long_term_investments", "deferred_tax_assets", "other_non_current_assets",
+    "total_non_current_assets", "total_assets",
+    # liabilities
+    "accounts_payable", "short_term_debt", "current_portion_long_term_debt",
+    "lease_liabilities_current", "accrued_liabilities", "income_tax_payable",
+    "other_current_liabilities", "total_current_liabilities", "long_term_debt",
+    "lease_liabilities_non_current", "deferred_tax_liabilities", "pension_liabilities",
+    "provisions", "other_non_current_liabilities", "total_non_current_liabilities",
+    "total_liabilities",
+)
+
 
 def apply_scale(flat: FlatFinancialStatements) -> FlatFinancialStatements:
     """Scale monetary fields to base currency units, in place. Returns the same model.
@@ -46,6 +69,12 @@ def apply_scale(flat: FlatFinancialStatements) -> FlatFinancialStatements:
     If the reported scale is missing or unrecognised, values are left exactly as
     extracted and `normalized_units` records that they were not normalised.
     """
+    # Sign-normalise assets/liabilities to magnitude (runs regardless of scale).
+    for field in _ALWAYS_POSITIVE:
+        value = getattr(flat, field)
+        if value is not None:
+            setattr(flat, field, abs(value))
+
     scale = (flat.reported_scale or "").lower().strip()
     factor = _SCALE_FACTORS.get(scale)
 

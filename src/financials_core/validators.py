@@ -95,42 +95,51 @@ def validate(statements: FlatFinancialStatements, expected_company_name: str = "
             ),
         ))
 
-    if not _close(s.total_assets, _sum(s.total_liabilities, s.total_shareholders_equity)):
+    # Accounting identity: assets = liabilities + equity. UK balance sheets often use the
+    # "net assets" format where liabilities are shown as deductions (negatives), so the
+    # model may report total_liabilities bracketed. Compare on |liabilities| (equity keeps
+    # its sign — a genuine deficit is negative), so 1484 = |-858.8| + 625.2 reconciles.
+    if not _close(s.total_assets, _sum(_abs(s.total_liabilities), s.total_shareholders_equity)):
         issues.append(ValidationIssue(
             field="total_assets",
             message=(
-                f"total_assets ({s.total_assets}) != total_liabilities + "
-                f"total_shareholders_equity ({_sum(s.total_liabilities, s.total_shareholders_equity)})"
+                f"total_assets ({s.total_assets}) != |total_liabilities| + "
+                f"total_shareholders_equity ({_sum(_abs(s.total_liabilities), s.total_shareholders_equity)})"
             ),
         ))
 
-    if not _close(s.total_liabilities, _sum(s.total_current_liabilities, s.total_non_current_liabilities)):
+    # Sign-agnostic: the model may return the current / non-current splits as negatives
+    # (bracketed on the balance sheet). We know current + non-current = total liabilities,
+    # so compare magnitudes — otherwise a correct extraction (total 858 vs splits summing
+    # to -858) gets wrongly flagged.
+    if not _close(_abs(s.total_liabilities), _sum(_abs(s.total_current_liabilities), _abs(s.total_non_current_liabilities))):
         issues.append(ValidationIssue(
             field="total_liabilities",
             message=(
-                f"total_liabilities ({s.total_liabilities}) != total_current_liabilities + "
-                f"total_non_current_liabilities ({_sum(s.total_current_liabilities, s.total_non_current_liabilities)})"
+                f"|total_liabilities| ({_abs(s.total_liabilities)}) != |current| + |non_current| "
+                f"({_sum(_abs(s.total_current_liabilities), _abs(s.total_non_current_liabilities))})"
             ),
         ))
 
+    # Subset-can't-exceed-whole, by magnitude (both may be bracketed negatives).
     if s.total_current_assets is not None and s.total_assets is not None:
-        if s.total_current_assets > s.total_assets + _ABS_TOLERANCE:
+        if abs(s.total_current_assets) > abs(s.total_assets) + _ABS_TOLERANCE:
             issues.append(ValidationIssue(
                 field="total_current_assets",
                 message=(
-                    f"total_current_assets ({s.total_current_assets}) exceeds "
-                    f"total_assets ({s.total_assets}) — impossible, a subset can't be "
+                    f"|total_current_assets| ({abs(s.total_current_assets)}) exceeds "
+                    f"|total_assets| ({abs(s.total_assets)}) — impossible, a subset can't be "
                     f"bigger than the whole."
                 ),
             ))
 
     if s.total_current_liabilities is not None and s.total_liabilities is not None:
-        if s.total_current_liabilities > s.total_liabilities + _ABS_TOLERANCE:
+        if abs(s.total_current_liabilities) > abs(s.total_liabilities) + _ABS_TOLERANCE:
             issues.append(ValidationIssue(
                 field="total_current_liabilities",
                 message=(
-                    f"total_current_liabilities ({s.total_current_liabilities}) exceeds "
-                    f"total_liabilities ({s.total_liabilities}) — impossible, a subset can't "
+                    f"|total_current_liabilities| ({abs(s.total_current_liabilities)}) exceeds "
+                    f"|total_liabilities| ({abs(s.total_liabilities)}) — impossible, a subset can't "
                     f"be bigger than the whole."
                 ),
             ))
