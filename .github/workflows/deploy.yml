@@ -20,7 +20,8 @@ jobs:
       - name: Restart container
         run: |
           docker rm -f financials || true
-          docker run -d --restart unless-stopped -p 80:8000 \
+          # Bind to localhost:8000 only — Caddy owns 80/443 and reverse-proxies to it.
+          docker run -d --restart unless-stopped -p 127.0.0.1:8000:8000 \
             --env-file "$HOME/financials-system-unified/.env" \
             -v "$HOME/financials-system-unified/gcp-credentials.json:/creds/gcp.json:ro" \
             -e GOOGLE_APPLICATION_CREDENTIALS=/creds/gcp.json \
