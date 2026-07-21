@@ -22,6 +22,7 @@ by the model from the page images, so garbled OCR numbers don't matter here.
 
 from __future__ import annotations
 
+import base64
 import io
 import logging
 import os
@@ -174,6 +175,91 @@ def select_statement_pages(texts: dict[int, str], page_count: int) -> list[int] 
             if 0 <= j < page_count:
                 selected.add(j)
 
+    return sorted(selected)[:_MAX_SELECTED]
+
+
+# ── Vision locator ────────────────────────────────────────────────────────────────
+# Instead of OCR'ing every page (CPU-bound, ~20x slower on the weak VM) and feeding the
+# text to a locate LLM, render low-res page thumbnails and ask Gemini vision directly
+# which pages are the statements. One network call replaces OCR + the text locate call;
+# on the VM this is ~295s → ~60s, and it reads the pages instead of garbled OCR text.
+_VISION_LOCATE_SCALE = float(os.environ.get("VISION_LOCATE_SCALE", "0.35"))  # thumbnail size
+_VISION_LOCATE_BATCH = int(os.environ.get("VISION_LOCATE_BATCH", "100"))     # images per call
+
+_LOCATOR_VISION_SYSTEM = """You are shown low-resolution thumbnails of the pages of a UK company's annual report, each preceded by a label "PAGE n".
+
+Return the page numbers that contain the PRIMARY FINANCIAL STATEMENTS of the reporting company:
+- Balance Sheet / Statement of Financial Position
+- Income Statement / Profit and Loss Account / Statement of Comprehensive Income
+- Cash Flow Statement
+- Statement of Changes in Equity
+
+Also include the pages of NOTES to the financial statements that break those lines down
+(debt, leases, provisions, tax, segment analysis) — up to ~12 note pages.
+
+If the report has both CONSOLIDATED / GROUP and PARENT-COMPANY-ONLY statements, include the
+consolidated/group ones (and prefer them). Do not include the contents page, auditor's or
+directors' report unless a primary statement is printed on it.
+
+Return the 1-indexed PAGE numbers only."""
+
+
+def _render_thumbnails(pdf_bytes: bytes, scale: float) -> list[bytes]:
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    matrix = fitz.Matrix(scale, scale)
+    try:
+        return [doc[i].get_pixmap(matrix=matrix, colorspace=fitz.csRGB, alpha=False).tobytes("jpeg")
+                for i in range(doc.page_count)]
+    finally:
+        doc.close()
+
+
+def locate_pages_vision(pdf_bytes: bytes) -> list[int] | None:
+    """Locate statement pages by sending page thumbnails to Gemini vision. None if none.
+
+    Returns 0-indexed pages (+ neighbours), capped at ``_MAX_SELECTED``. No OCR — the
+    heavy work is the network call, so it's fast even on a weak CPU box.
+    """
+    from langchain_core.messages import HumanMessage, SystemMessage
+    from .config import PROVIDER, build_llm
+
+    t = time.perf_counter()
+    imgs = _render_thumbnails(pdf_bytes, _VISION_LOCATE_SCALE)
+    n = len(imgs)
+    render_s = time.perf_counter() - t
+
+    chain = build_llm().with_structured_output(_StatementPages)
+    found: set[int] = set()
+    calls = 0
+    t_llm = time.perf_counter()
+    for start in range(0, n, _VISION_LOCATE_BATCH):
+        parts: list[dict] = [{"type": "text", "text": "Identify the financial-statement pages among these thumbnails."}]
+        for j, jpg in enumerate(imgs[start:start + _VISION_LOCATE_BATCH]):
+            page_no = start + j + 1
+            b64 = base64.standard_b64encode(jpg).decode()
+            parts.append({"type": "text", "text": f"PAGE {page_no}"})
+            if PROVIDER == "google":
+                parts.append({"type": "media", "mime_type": "image/jpeg", "data": b64})
+            else:
+                parts.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
+        try:
+            res = chain.invoke([SystemMessage(content=_LOCATOR_VISION_SYSTEM), HumanMessage(content=parts)])
+            found.update(p for p in res.pages if 1 <= p <= n)
+            calls += 1
+        except Exception:
+            logger.exception("locate_pages_vision: batch at page %d failed", start + 1)
+
+    logger.info("locate_pages_vision: %d pages → %d located | render=%.1fs vision=%.1fs (%d call%s)",
+                n, len(found), render_s, time.perf_counter() - t_llm, calls, "" if calls == 1 else "s")
+    if not found:
+        return None
+
+    selected: set[int] = set()
+    for p in found:
+        p0 = p - 1
+        for k in (p0 - 1, p0, p0 + 1):
+            if 0 <= k < n:
+                selected.add(k)
     return sorted(selected)[:_MAX_SELECTED]
 
 

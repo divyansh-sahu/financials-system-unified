@@ -69,6 +69,7 @@ _TARGET_SIZE_THRESHOLD = 15 * 1024 * 1024  # 15 MB
 _MAX_PAGES = 1500                     # beyond this we refuse rather than grind for minutes
 _MAX_SIZE = 100 * 1024 * 1024        # 100 MB hard limit
 _ENABLE_REVIEW = os.environ.get("ENABLE_REVIEW", "true").lower() != "false"
+_LOCATOR_MODE = os.environ.get("LOCATOR_MODE", "vision").lower()   # vision | ocr
 
 
 class StatementsNotFound(Exception):
@@ -134,26 +135,35 @@ def _count_native_pages(pdf_bytes: bytes, page_count: int) -> int:
 
 
 def _scan_large_document(pdf_bytes: bytes, page_count: int) -> dict:
-    """Locate the statement pages in a very large filing and keep only those."""
-    from .page_targeting import page_texts, select_statement_pages, subset_pdf
+    """Locate the statement pages in a very large filing and keep only those.
 
-    n, texts, is_scanned = page_texts(pdf_bytes)
-    selected = select_statement_pages(texts, n)
+    LOCATOR_MODE=vision (default) sends page thumbnails to Gemini — no OCR, so it's fast
+    even on a weak CPU box. LOCATOR_MODE=ocr uses the older Tesseract-OCR + text locate.
+    Either way the located pages are sent to vision for the actual figure extraction.
+    """
+    from .page_targeting import locate_pages_vision, page_texts, select_statement_pages, subset_pdf
+
+    if _LOCATOR_MODE == "vision":
+        selected = locate_pages_vision(pdf_bytes)
+    else:
+        n, texts, _ = page_texts(pdf_bytes)
+        selected = select_statement_pages(texts, n)
 
     if not selected:
         # No statements located. Don't guess by blindly sending the first N pages — that
         # produces confident-looking garbage. Signal needs-review so the caller can retry
         # or hand off to a human. (Not cached, so a retry re-runs cleanly.)
         raise StatementsNotFound(
-            f"Could not locate the financial-statement pages in this {n}-page filing."
+            f"Could not locate the financial-statement pages in this {page_count}-page filing."
         )
 
-    pages = {str(i + 1): {"content": texts.get(i, "")} for i in selected}
-    logger.info("scan_document: LARGE %d pages → located %d statement pages %s (scanned=%s)",
-                n, len(selected), [i + 1 for i in selected], is_scanned)
+    # The located subset always goes to vision for extraction (the model reads the page
+    # images), so we don't need any OCR text here.
+    logger.info("scan_document: LARGE %d pages → located %d statement pages %s",
+                page_count, len(selected), [i + 1 for i in selected])
     return {
-        "ocr_text": json.dumps(pages, ensure_ascii=False),
-        "is_scanned": is_scanned,
+        "ocr_text": "",
+        "is_scanned": True,
         "extraction_pdf": subset_pdf(pdf_bytes, selected),
     }
 
