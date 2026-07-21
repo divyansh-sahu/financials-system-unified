@@ -68,6 +68,7 @@ _TARGET_PAGE_THRESHOLD = 120          # above this, locate & send only the state
 _TARGET_SIZE_THRESHOLD = 15 * 1024 * 1024  # 15 MB
 _MAX_PAGES = 1500                     # beyond this we refuse rather than grind for minutes
 _MAX_SIZE = 100 * 1024 * 1024        # 100 MB hard limit
+_ENABLE_REVIEW = os.environ.get("ENABLE_REVIEW", "true").lower() != "false"
 
 
 class StatementsNotFound(Exception):
@@ -103,19 +104,33 @@ def _scan_document(state: ExtractionState) -> dict:
     if page_count > _TARGET_PAGE_THRESHOLD or len(pdf_bytes) > _TARGET_SIZE_THRESHOLD:
         return _scan_large_document(pdf_bytes, page_count)
 
+    # Classify native-vs-scanned by the *text layer only* — no OCR. A scanned filing is
+    # sent to vision (the model reads the page images), so its OCR text is never used;
+    # OCR'ing every page here just to classify was pure waste (~19s on a 27-page scan).
+    native = _count_native_pages(pdf_bytes, page_count)
+    is_scanned = native < (page_count - native)
+
+    if is_scanned:
+        # Vision path — hand the model the PDF images directly, skip OCR entirely.
+        logger.info("scan_document: %d pages (native=%d) → route=pdf_vision (OCR skipped)",
+                    page_count, native)
+        return {"ocr_text": "", "is_scanned": True}
+
+    # Native-text filing — reading the text layer is fast (no OCR), and cleaner than vision.
     index = DocumentScanner().scan_pdf(pdf_bytes, include_words=False)
     pages = {str(p.page_number): {"content": p.text} for p in index.pages}
-    # A doc whose pages mostly required OCR is a scan. pytesseract mangles the figures
-    # on scanned filings (turnover "2,300,584" comes out as "2 ose asa"), so those must
-    # be read by the model's native PDF vision, not fed as OCR text. Native-text PDFs
-    # (real text layer) extract cleanly and are fed as text.
-    is_scanned = index.ocr_pages > index.native_text_pages
-    logger.info(
-        "scan_document: %d pages (native=%d, ocr=%d) → route=%s",
-        index.document_page_count, index.native_text_pages, index.ocr_pages,
-        "pdf_vision" if is_scanned else "text",
-    )
-    return {"ocr_text": json.dumps(pages, ensure_ascii=False), "is_scanned": is_scanned}
+    logger.info("scan_document: %d pages (native=%d) → route=text", page_count, native)
+    return {"ocr_text": json.dumps(pages, ensure_ascii=False), "is_scanned": False}
+
+
+def _count_native_pages(pdf_bytes: bytes, page_count: int) -> int:
+    """How many pages have a real text layer — cheap classification, no OCR/rendering."""
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        return sum(1 for i in range(page_count)
+                   if len(doc[i].get_text("text").strip()) >= _MIN_USABLE_CHARS)
+    finally:
+        doc.close()
 
 
 def _scan_large_document(pdf_bytes: bytes, page_count: int) -> dict:
@@ -199,7 +214,12 @@ def _validate(state: ExtractionState) -> dict:
 
 
 def _needs_review(state: ExtractionState) -> str:
-    return "review" if not state["validation_result"].passed else "normalize"
+    # The review pass is a second LLM call (~30s) that only fires on a validation failure.
+    # It adds robustness but roughly doubles latency when it runs; ENABLE_REVIEW=false skips
+    # it for speed (you then just get the first-pass result with its validation warnings).
+    if _ENABLE_REVIEW and not state["validation_result"].passed:
+        return "review"
+    return "normalize"
 
 
 # ── [4] review (conditional) ──────────────────────────────────────────────────────

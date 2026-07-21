@@ -12,6 +12,10 @@ logging.basicConfig(
     level=os.environ.get("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+# Silence the per-request HTTP noise (the queue worker polls Supabase every few seconds,
+# and each Gemini/HTTP call logs a line) — it drowns out the pipeline logs we actually want.
+for _noisy in ("httpx", "httpcore", "urllib3", "google", "google_genai", "hpack"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 
 print("[startup] ENV keys present:", [k for k in os.environ if k in {
     "CH_API_KEY", "SUPABASE_URL", "SUPABASE_SERVICE_KEY",
