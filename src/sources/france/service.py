@@ -134,6 +134,12 @@ class FranceService:
             "siren": siren,
         }
 
+    # A company often files several bilans for the SAME year: K (consolidated group),
+    # C (standard parent-only), S (simplified), and specialist bank/insurance stubs (B/A).
+    # For group financials the consolidated K is what you want, so it's ranked first within
+    # a period. This is what makes /filing return the €2.7T BNP group, not the parent shell.
+    _TYPE_RANK = {"K": 0, "C": 1, "S": 2}   # anything else (A/B/…) sorts last
+
     # ── list available annual accounts (structured) ─────────────────────────────
     def get_accounts_filings(self, siren: str) -> list[dict]:
         siren = siren.replace("fr-", "")
@@ -142,6 +148,11 @@ class FranceService:
         for b in att.get("bilansSaisis", []):
             if b.get("deleted"):
                 continue
+            # Skip empty placeholder filings — INPI often has a stub for the newest year
+            # (filed before the structured data is populated) with every code zero. Listing
+            # it would make it the "latest" and return FAILED. The data is already in-hand.
+            if not any(raw_codes(b.get("bilanSaisi", {})).values()):
+                continue
             filings.append({
                 "report_id":  b.get("id"),
                 "period_end": b.get("dateCloture"),
@@ -149,7 +160,12 @@ class FranceService:
                 "type":       b.get("typeBilan"),
                 "confidential": b.get("confidentiality") != "Public",
             })
-        filings.sort(key=lambda f: f.get("period_end") or "", reverse=True)
+        # Consolidated (K) first, then parent (C), then the rest; newest period first within
+        # each type. So the primary filing is the latest *consolidated* group accounts — even
+        # when a company also filed a more recent parent-only (C) bilan (e.g. TotalEnergies
+        # filed a 2025 parent shell but its latest real group accounts are the 2024 K).
+        filings.sort(key=lambda f: f.get("period_end") or "", reverse=True)          # newest first
+        filings.sort(key=lambda f: self._TYPE_RANK.get(f.get("type"), 9))            # K, then C, then …
         return filings
 
     # ── structured financials → canonical ───────────────────────────────────────
