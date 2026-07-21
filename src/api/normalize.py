@@ -86,6 +86,19 @@ def _ch_location(r: dict) -> str | None:
 
 
 def normalise_search_result(result: dict, source: str) -> dict:
+    if source == "france":
+        # France results already carry a `fr-`-prefixed id (from FranceService.search /
+        # get_company). Handle both the search shape and the profile shape.
+        raw_id = result.get("siren") or result.get("id", "")
+        fid = raw_id if str(raw_id).startswith("fr-") else f"fr-{raw_id}"
+        return {
+            "id":                     fid,
+            "name":                   result.get("name", ""),
+            "source":                 "france",
+            "location":               result.get("location"),
+            "entity_type":            None,
+            "latest_financial_report": result.get("latest_financial_report"),
+        }
     if source == "edgar":
         raw_id = result.get("cik") or result.get("id", "")
         return {
@@ -114,9 +127,24 @@ def normalise_search_result(result: dict, source: str) -> dict:
 
 def normalise_filing(filing: dict, source: str, company_id: str) -> dict:
     """
-    Flatten Edgar FilingInfo and CH ChFilingInfo to a common shape.
+    Flatten Edgar FilingInfo, CH ChFilingInfo and France bilan entries to a common shape.
     company_id should be a raw (unprefixed) ID — we add the prefix here.
     """
+    if source == "france":
+        from sources.france.mapper import form_label
+        period_end = filing.get("period_end", "")
+        return {
+            "company_id":         f"fr-{company_id}",
+            "source":             "france",
+            "report_id":          filing.get("report_id", ""),
+            "form":               form_label(filing.get("type", "")),
+            "period_end":         period_end,
+            "filed_date":         filing.get("filed_date", ""),
+            "fiscal_year":        int(period_end[:4]) if period_end else None,
+            "has_structured_data": True,   # INPI bilansSaisis are always structured (no LLM)
+            "download_url":       None,
+            "view_url":           None,
+        }
     if source == "edgar":
         return {
             "company_id":         f"sec-{company_id}",
@@ -146,6 +174,31 @@ def normalise_filing(filing: dict, source: str, company_id: str) -> dict:
 
 
 def normalise_company_profile(data: dict, source: str) -> dict:
+    if source == "france":
+        raw_id = data.get("siren") or data.get("id", "")
+        fid = raw_id if str(raw_id).startswith("fr-") else f"fr-{raw_id}"
+        return {
+            "id":               fid,
+            "name":             data.get("name", ""),
+            "source":           "france",
+            "status":           data.get("status"),
+            "entity_type":      None,
+            "jurisdiction":     "France",
+            "date_of_creation": data.get("date_of_creation"),
+            "date_of_cessation": None,
+            "registered_address": data.get("registered_address"),
+            "tickers":          [],
+            "exchanges":        [],
+            "sic_codes":        [],
+            "sic_description":  data.get("activity"),
+            "fiscal_year_end":  None,
+            "filer_category":   None,
+            "ein":              None,
+            "phone":            None,
+            "accounts":         None,
+            "has_charges":      None,
+            "has_insolvency_history": None,
+        }
     if source == "edgar":
         raw_id = data.get("id") or data.get("cik", "")
         addr   = data.get("registered_address") or {}

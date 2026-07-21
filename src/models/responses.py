@@ -15,7 +15,7 @@ EntityType = Literal["public", "private", "partnership", "other"]
 class SearchResult(BaseModel):
     id: str
     name: str
-    source: Literal["edgar", "companies_house"]
+    source: Literal["edgar", "companies_house", "france"]
     location: Optional[str] = None
     entity_type: Optional[EntityType] = None
     latest_financial_report: Optional[str] = None
@@ -39,7 +39,7 @@ class AccountsInfo(BaseModel):
 class CompanyProfile(BaseModel):
     id: str
     name: str
-    source: Literal["edgar", "companies_house"]
+    source: Literal["edgar", "companies_house", "france"]
     status: Optional[str] = None
     entity_type: Optional[EntityType] = None
     jurisdiction: Optional[str] = None

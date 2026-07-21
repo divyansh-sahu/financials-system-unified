@@ -1,17 +1,27 @@
 import os
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
+
+
+def _absolute(request: Request, url: str | None) -> str | None:
+    """Turn an app-relative path (/fr/...) into a full URL the caller can actually open.
+    Absolute URLs (SEC/CH point at sec.gov / CH) pass through unchanged."""
+    if url and url.startswith("/"):
+        return str(request.base_url).rstrip("/") + url
+    return url
 from api.id_router import parse_id
 from api import job_store
 from sources.sec.service import EdgarService
 from sources.uk.service import ChService
+from sources.france import FranceService
 
 router = APIRouter()
 
 _edgar_svc = EdgarService()
 _ch_svc    = ChService()
+_fr_svc    = FranceService()
 
 # A Companies House filing above either limit is "large": rather than tie up a request
 # (and its memory) for minutes, it's put on the queue and processed in the background by
@@ -41,6 +51,16 @@ async def get_filing_financials(
     if src == "edgar":
         try:
             result = await run_in_threadpool(_edgar_svc.get_filing_financials_canonical, raw_id, report_id)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+        if result is None:
+            raise HTTPException(status_code=404, detail="Filing not found")
+        return result
+
+    # ── France — structured INPI data, always fast (no LLM) ─────────────────────
+    if src == "france":
+        try:
+            result = await run_in_threadpool(_fr_svc.get_filing_financials_canonical, raw_id, report_id)
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
         if result is None:
@@ -97,6 +117,8 @@ async def get_raw_filing(company_id: str, report_id: str):
     try:
         if src == "edgar":
             result = await run_in_threadpool(_edgar_svc.get_raw_by_year, raw_id, report_id)
+        elif src == "france":
+            result = await run_in_threadpool(_fr_svc.get_raw_filing, raw_id, report_id)
         else:
             result = await run_in_threadpool(_ch_svc.get_raw_filing, raw_id, report_id)
     except Exception as e:
@@ -108,10 +130,15 @@ async def get_raw_filing(company_id: str, report_id: str):
             detail="Raw tags unavailable — this is a PDF-only filing with no iXBRL data and no cached LLM extraction. Call /filing/{id}/{report_id} first to trigger extraction, then retry.",
         )
 
-    src_id = f"sec-{result['cik']}" if src == "edgar" else f"chs-{result['company_number']}"
+    if src == "edgar":
+        src_id, source_label = f"sec-{result['cik']}", "edgar"
+    elif src == "france":
+        src_id, source_label = f"fr-{result['siren']}", "france"
+    else:
+        src_id, source_label = f"chs-{result['company_number']}", "companies_house"
     return {
         "company_id":   src_id,
-        "source":       "edgar" if src == "edgar" else "companies_house",
+        "source":       source_label,
         "report_id":    report_id,
         "period_end":   result.get("period_end", ""),
         "filed_date":   result.get("filed_date", ""),
@@ -123,13 +150,15 @@ async def get_raw_filing(company_id: str, report_id: str):
 
 
 @router.get("/filing/{company_id}/{report_id}/download", tags=["1. Unified"])
-async def download_filing(company_id: str, report_id: str):
-    """Returns a direct link to the filing document (PDF for CH, HTML for Edgar)."""
+async def download_filing(company_id: str, report_id: str, request: Request):
+    """Returns a direct link to the filing document (PDF for CH/France, HTML for Edgar)."""
     src, raw_id = parse_id(company_id)
 
     try:
         if src == "edgar":
             url = await run_in_threadpool(_edgar_svc.get_document_url, raw_id, report_id, "html")
+        elif src == "france":
+            url = await run_in_threadpool(_fr_svc.get_document_url, raw_id, report_id, "pdf")
         else:
             url = await run_in_threadpool(_ch_svc.get_document_url, raw_id, report_id, "pdf")
             if not url:
@@ -139,16 +168,20 @@ async def download_filing(company_id: str, report_id: str):
 
     if not url:
         raise HTTPException(status_code=404, detail="No document available for this filing")
-    return {"download_url": url}
+    return {"download_url": _absolute(request, url)}
 
 
 @router.get("/filing/{company_id}/{report_id}/view", tags=["1. Unified"])
-async def view_filing(company_id: str, report_id: str):
+async def view_filing(company_id: str, report_id: str, request: Request):
     """Returns a link to view the filing online."""
     src, raw_id = parse_id(company_id)
 
     if src == "edgar":
         url = _edgar_svc.get_viewer_url(raw_id, report_id)
+    elif src == "france":
+        # Prefer a direct link to this filing's PDF; fall back to the INPI company page.
+        url = await run_in_threadpool(_fr_svc.get_document_url, raw_id, report_id, "pdf")
+        url = _absolute(request, url) if url else _fr_svc.get_viewer_url(raw_id)
     else:
         url = f"https://find-and-update.company-information.service.gov.uk/company/{raw_id}/filing-history"
 

@@ -35,14 +35,15 @@ validates, derives metrics, and converts it into the **nested canonical output**
 | How **US** is mapped | `sources/sec/canonical_mapper.py` (+ `gaap_extractor.py`, `taxonomy/`) |
 | How **UK** is extracted | `sources/uk/agentic/` (LangGraph: scan → extract → validate → review → normalize); `sources/uk/service.py` is the adapter |
 | How **France** is mapped | `sources/france/mapper.py` (INPI liasse codes → canonical) |
-| The HTTP routes | `api/routes/` (`search.py`, `filing.py`, `extract.py`) |
+| The HTTP routes | `api/routes/` — unified (`search.py`, `company.py`, `filing.py`, `extract.py`) + source-specific (`edgar.py`, `ch.py`, `france.py`) |
+| **France-specific** endpoints (PDF documents, officers, raw RNE) | `api/routes/france.py` (`/fr/*`) |
 | The async job queue | `api/queue_worker.py` + `api/job_store.py` |
 | App entrypoint | `main.py` (FastAPI app, wires the routers) |
 
 ## Request flow (`GET /filing/{id}/{report_id}`)
 
 ```
-parse id prefix (sec- / chs- / fra-)  →  route to that source's service
+parse id prefix (sec- / chs- / fr-)  →  route to that source's service
    → source adapter reads the filing → FlatFinancialStatements
    → core: scale → validate → derive → structure_financials → build_result
    → return canonical JSON (base currency units)
@@ -61,7 +62,7 @@ The schema, scaling, validation, metrics and output are all reused.
 ## Conventions
 
 - **One canonical schema** for every source (base currency units; every field always present, `null` when absent).
-- **IDs are prefixed:** `sec-{cik}` (US), `chs-{number}` (UK), `fra-{siren}` (France).
+- **IDs are prefixed:** `sec-{cik}` (US), `chs-{number}` (UK), `fr-{siren}` (France).
 - **`report_id`** = accession (US), transaction id (UK), bilan id (France).
 - Deterministic steps (scaling, validation, metrics) are pure Python — never an LLM.
 

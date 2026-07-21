@@ -25,6 +25,8 @@ def parse_id(company_id: str) -> tuple[str, str]:
         return "companies_house", s[4:]
     if low.startswith("ch-"):
         return "companies_house", s[3:]
+    if low.startswith("fr-"):
+        return "france", s[3:]
     return _auto_detect(s), s
 
 

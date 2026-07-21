@@ -94,6 +94,22 @@ def _flatten(bilan_saisi: dict, bilan_type: str) -> dict[str, int]:
     return out
 
 
+# English form label for a bilan type, keeping the French code in brackets.
+_BILAN_LABEL = {
+    "C": "Standard Annual Accounts (bilan C)",
+    "K": "Consolidated Annual Accounts (bilan K)",
+    "S": "Simplified Annual Accounts (bilan S)",
+}
+
+
+def form_label(btype: str) -> str:
+    """Human-readable English label for a filing's bilan type (C/K/S)."""
+    bt = (btype or "").upper()
+    if bt in _BILAN_LABEL:
+        return _BILAN_LABEL[bt]
+    return f"Annual Accounts (bilan {bt})" if bt else "Annual Accounts"
+
+
 def raw_codes(bilan_saisi: dict) -> dict[str, int]:
     """Current-year value of every liasse code, flattened — the compact raw view handed to
     the reconcile plugin when validation fails (spares the LLM the per-page column rules)."""

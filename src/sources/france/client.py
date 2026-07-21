@@ -62,6 +62,11 @@ class InpiClient:
         r = self.rne_get(f"/companies/{siren}/attachments")
         return r.json() if r.status_code == 200 else {}
 
+    def download(self, kind: str, doc_id: str) -> requests.Response:
+        """Download an attachment PDF. kind is the API collection: 'actes' or 'bilans'.
+        Returns the raw response (r.content is the PDF bytes); caller checks status_code."""
+        return self.rne_get(f"/{kind}/{doc_id}/download")
+
     # ── free company search (no auth) ───────────────────────────────────────────
     def search(self, query: str, per_page: int = 10) -> list[dict]:
         r = requests.get(f"{_SEARCH_BASE}/search",

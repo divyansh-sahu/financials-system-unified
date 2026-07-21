@@ -5,11 +5,13 @@ from api.normalize import normalise_filing, normalise_company_profile
 from models.responses import CompanyProfile
 from sources.sec.service import EdgarService
 from sources.uk.service import ChService
+from sources.france import FranceService
 
 router = APIRouter()
 
 _edgar_svc = EdgarService()
 _ch_svc    = ChService()
+_fr_svc    = FranceService()
 
 
 @router.get("/company/{company_id}", response_model=CompanyProfile, tags=["1. Unified"])
@@ -20,6 +22,8 @@ async def get_company_profile(company_id: str):
     try:
         if src == "edgar":
             profile = await run_in_threadpool(_edgar_svc.get_company_profile, raw_id)
+        elif src == "france":
+            profile = await run_in_threadpool(_fr_svc.get_company, raw_id)
         else:
             profile = await run_in_threadpool(_ch_svc.get_company, raw_id)
     except Exception as e:
@@ -38,6 +42,8 @@ async def get_financials(company_id: str):
     try:
         if src == "edgar":
             filings = await run_in_threadpool(_edgar_svc.get_filings, raw_id)
+        elif src == "france":
+            filings = await run_in_threadpool(_fr_svc.get_accounts_filings, raw_id)
         else:
             filings = await run_in_threadpool(_ch_svc.get_accounts_filings, raw_id)
     except Exception as e:
