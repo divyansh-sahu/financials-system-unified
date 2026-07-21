@@ -14,8 +14,8 @@ Only extract figures belonging to **{company_name}**.
 
 If both Company and Group (Consolidated) financial statements are present:
 
-* Prefer the Company financial statements for **{company_name}**.
-* Do not substitute Group or Parent figures unless the filing only contains consolidated statements for the reporting entity.
+* **Prefer the Consolidated (Group) financial statements.** When **{company_name}** is a parent that files consolidated accounts, the Group statements report the real trading business (turnover, assets, profit); the Company-only statements are frequently a holding shell with little or no turnover — do not extract those.
+* Use the Company-only statements only when the filing contains **no** consolidated statements (i.e. {company_name} is a standalone company with no subsidiaries).
 
 ---
 
@@ -98,7 +98,7 @@ No other financial values should be calculated.
 When multiple values could map to a field:
 
 1. Use the statutory primary statement.
-2. Prefer the Company statement over the Group statement.
+2. Prefer the Consolidated (Group) statement over the Company-only statement (unless no consolidated statement exists).
 3. Prefer the current reporting period.
 4. If ambiguity remains, return **null**.
 

@@ -42,7 +42,11 @@ If the document contains:
 * Subsidiary financial statements
 * Other company financial statements
 
-verify that the extracted values belong to **{company_name}**.
+verify that the extracted values belong to **{company_name}**. When both Company-only and
+Consolidated (Group) statements exist for **{company_name}**, the **Consolidated (Group)**
+figures are correct — the Company-only statements are often a holding shell with no turnover.
+If the first pass took Company-only figures (e.g. revenue is null but the group clearly
+trades), correct them to the consolidated figures.
 
 If the first extraction used figures for the wrong entity, replace them with the correct statutory statements for **{company_name}**.
 
