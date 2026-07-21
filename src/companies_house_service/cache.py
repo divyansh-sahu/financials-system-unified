@@ -32,6 +32,16 @@ def get(filing_id: str) -> Optional[dict]:
     return None
 
 
+def delete(filing_id: str) -> None:
+    """Drop a cached entry (used by ?refresh=true so a re-extract isn't served the cache)."""
+    if not _URL or not _KEY:
+        return
+    try:
+        _client().table(_TABLE).delete().eq("filing_id", filing_id).execute()
+    except Exception as e:
+        print(f"[cache] delete({filing_id!r}) failed: {e!r}")
+
+
 def store(filing_id: str, source: str, company_id: str, period_end: str, data: dict) -> None:
     """Store extraction result. Upsert so re-runs overwrite stale data."""
     if not _URL or not _KEY:

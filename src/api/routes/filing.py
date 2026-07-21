@@ -60,6 +60,11 @@ async def get_filing_financials(
     if is_large:
         if not job_store.enabled():
             raise HTTPException(status_code=503, detail="Queue unavailable — Supabase not configured.")
+        if refresh:
+            # The background worker always reads the cache; drop the entry first so a
+            # ?refresh=true on a large filing actually re-extracts instead of re-serving it.
+            from companies_house_service import cache
+            await run_in_threadpool(cache.delete, report_id)
         try:
             job_id = await run_in_threadpool(job_store.create, company_id, report_id)
         except Exception as exc:
