@@ -1,22 +1,10 @@
 name: Deploy to VM
 
-# Auto-deploy on every push to cloud-run, plus a manual "Run workflow" button where you
-# choose which branch to deploy (defaults to cloud-run).
+# Auto-deploy on every push to cloud-run, plus a manual "Run workflow" button.
 on:
   push:
     branches: [cloud-run]
   workflow_dispatch:
-    inputs:
-      branch:
-        description: "Branch to deploy"
-        required: true
-        default: cloud-run
-        type: choice
-        options:
-          - cloud-run
-          - cloud-run-2
-          - main
-          - dev
 
 jobs:
   deploy:
@@ -25,14 +13,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-        with:
-          # Manual run: deploy the chosen branch. Push: deploy the pushed ref (cloud-run).
-          ref: ${{ github.event.inputs.branch || github.ref }}
-
-      - name: Show what is being deployed
-        run: |
-          echo "Deploying branch: ${{ github.event.inputs.branch || github.ref_name }}"
-          git log -1 --oneline
 
       - name: Build image
         run: docker build -t financials-api .
