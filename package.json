@@ -1,0 +1,12 @@
+{
+  "name": "financials-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reverse proxy on Render fronting the always-on VM API (allowed domain).",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=14"
+  }
+}
