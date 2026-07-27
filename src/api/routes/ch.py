@@ -13,6 +13,29 @@ def _raw(company_number: str) -> str:
     return raw
 
 
+@router.get("/officers/search")
+async def search_officers(
+    q: str = Query(..., description="Person name, e.g. 'andrea pignataro'"),
+    limit: int = Query(20, ge=1, le=100),
+):
+    """Find people (directors/officers) by name. Returns officer_id + appointment count."""
+    try:
+        hits = await run_in_threadpool(_svc.search_officers, q, limit)
+        return [h if isinstance(h, dict) else h.model_dump() for h in hits]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/officers/{officer_id}/appointments")
+async def get_officer_appointments(officer_id: str):
+    """All companies a given officer_id is/was a director/officer of."""
+    try:
+        result = await run_in_threadpool(_svc.get_officer_appointments, officer_id)
+        return result if isinstance(result, dict) else result.model_dump()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/company/{company_number}/officers")
 async def get_officers(
     company_number: str,

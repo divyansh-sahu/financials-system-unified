@@ -110,6 +110,37 @@ class PSCInfo(BaseModel):
     address: Optional[Address] = None
 
 
+class OfficerSearchHit(BaseModel):
+    """One result from the person (officer) name search."""
+    officer_id: str
+    name: str
+    date_of_birth: Optional[DateOfBirth] = None
+    address_snippet: Optional[str] = None
+    appointment_count: Optional[int] = None
+
+
+class OfficerAppointment(BaseModel):
+    """One company an officer is/was appointed to."""
+    company_number: Optional[str] = None
+    company_name: Optional[str] = None
+    company_status: Optional[str] = None
+    officer_role: Optional[str] = None
+    appointed_on: Optional[str] = None
+    resigned_on: Optional[str] = None
+    occupation: Optional[str] = None
+    nationality: Optional[str] = None
+    address: Optional[Address] = None
+
+
+class OfficerAppointmentsResult(BaseModel):
+    """All appointments for a single officer_id."""
+    officer_id: str
+    name: Optional[str] = None
+    date_of_birth: Optional[DateOfBirth] = None
+    total_results: Optional[int] = None
+    appointments: list[OfficerAppointment] = []
+
+
 class ChFilingFinancials(BaseModel):
     company_number: str
     company_name: str

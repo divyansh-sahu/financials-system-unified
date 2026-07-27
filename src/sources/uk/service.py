@@ -12,6 +12,7 @@ from .models import (
     CompanyProfile, AccountsInfo, Address, RegisteredAddress,
     ChFilingInfo, OfficerInfo, DateOfBirth, PSCInfo,
     ChFilingFinancials,
+    OfficerSearchHit, OfficerAppointment, OfficerAppointmentsResult,
 )
 from .api.client    import ChClient
 from .api.endpoints import ChEndpoints
@@ -219,6 +220,71 @@ class ChService:
                 address=_addr(p.get("address")),
             ))
         return result
+
+    # ── Person (officer) search ────────────────────────────────────────────────
+
+    @staticmethod
+    def _officer_id_from_link(item: dict) -> str:
+        """Extract the officer_id from an item's links.self (/officers/{id}/appointments)."""
+        self_link = (item.get("links") or {}).get("self", "") or ""
+        parts = [p for p in self_link.split("/") if p]
+        # .../officers/{officer_id}/appointments  →  the segment after "officers"
+        if "officers" in parts:
+            i = parts.index("officers")
+            if i + 1 < len(parts):
+                return parts[i + 1]
+        return ""
+
+    def search_officers(self, query: str, limit: int = 20) -> list[OfficerSearchHit]:
+        """Find people (directors/officers) by name across Companies House."""
+        raw = self._ep.search_officers(query, items_per_page=limit)
+        hits = []
+        for item in raw.get("items", []):
+            dob_raw = item.get("date_of_birth", {})
+            dob = DateOfBirth(
+                month=dob_raw.get("month"),
+                year=dob_raw.get("year"),
+            ) if dob_raw else None
+            hits.append(OfficerSearchHit(
+                officer_id=self._officer_id_from_link(item),
+                name=item.get("title", ""),
+                date_of_birth=dob,
+                address_snippet=item.get("address_snippet"),
+                appointment_count=item.get("appointment_count"),
+            ))
+        return hits
+
+    def get_officer_appointments(self, officer_id: str) -> OfficerAppointmentsResult:
+        """All companies a given officer_id is/was appointed to."""
+        raw = self._ep.officer_appointments(officer_id)
+        dob_raw = raw.get("date_of_birth", {})
+        dob = DateOfBirth(
+            month=dob_raw.get("month"),
+            year=dob_raw.get("year"),
+        ) if dob_raw else None
+
+        appts = []
+        for item in raw.get("items", []):
+            appointed_to = item.get("appointed_to", {}) or {}
+            appts.append(OfficerAppointment(
+                company_number=appointed_to.get("company_number"),
+                company_name=appointed_to.get("company_name"),
+                company_status=appointed_to.get("company_status"),
+                officer_role=item.get("officer_role"),
+                appointed_on=item.get("appointed_on"),
+                resigned_on=item.get("resigned_on"),
+                occupation=item.get("occupation"),
+                nationality=item.get("nationality"),
+                address=_addr(item.get("address")),
+            ))
+
+        return OfficerAppointmentsResult(
+            officer_id=officer_id,
+            name=raw.get("name"),
+            date_of_birth=dob,
+            total_results=raw.get("total_results"),
+            appointments=appts,
+        )
 
     # ── Financials ────────────────────────────────────────────────────────────
 

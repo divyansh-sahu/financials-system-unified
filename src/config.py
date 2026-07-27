@@ -8,13 +8,15 @@ COMPANIES_HOUSE = {
     "document_url": "https://document-api.company-information.service.gov.uk",
 
     "endpoints": {
-        "search":         "/search/companies",
-        "company":        "/company/{number}",
-        "filing_history": "/company/{number}/filing-history",
-        "officers":       "/company/{number}/officers",
-        "pscs":           "/company/{number}/persons-with-significant-control",
-        "registers":      "/company/{number}/registers",
-        "document":       "/document/{doc_id}/content",
+        "search":          "/search/companies",
+        "search_officers": "/search/officers",
+        "company":         "/company/{number}",
+        "filing_history":  "/company/{number}/filing-history",
+        "officers":        "/company/{number}/officers",
+        "officer_appointments": "/officers/{officer_id}/appointments",
+        "pscs":            "/company/{number}/persons-with-significant-control",
+        "registers":       "/company/{number}/registers",
+        "document":        "/document/{doc_id}/content",
     },
 
     "accounts_types": {"AA", "AA01", "AAMD", "ACCOUNTS TYPE NOT AVAILABLE"},

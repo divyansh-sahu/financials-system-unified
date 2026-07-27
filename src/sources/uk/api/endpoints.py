@@ -72,6 +72,18 @@ class ChEndpoints:
             start += page
         return items
 
+    def search_officers(self, query: str, items_per_page: int = 20, start_index: int = 0) -> dict:
+        return self._c.get(
+            _BASE + _EP["search_officers"],
+            params={"q": query, "items_per_page": items_per_page, "start_index": start_index},
+        )
+
+    def officer_appointments(self, officer_id: str, items_per_page: int = 50, start_index: int = 0) -> dict:
+        return self._c.get(
+            _BASE + _EP["officer_appointments"].format(officer_id=officer_id),
+            params={"items_per_page": items_per_page, "start_index": start_index},
+        )
+
     def pscs(self, number: str, items_per_page: int = 100) -> dict:
         return self._c.get(
             _BASE + _EP["pscs"].format(number=number),
