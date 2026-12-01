@@ -3,16 +3,16 @@
 Ground truth accuracy tests for the financials system.
 
 Calls the live API for each company/filing and compares against
-manually-extracted ground truth values in test_suite/filings/.
+manually-extracted ground truth values in tests/filings/.
 
 Usage:
     # from project root (server must be running):
-    python test_suite/run_tests.py
-    python test_suite/run_tests.py --base-url http://localhost:8000
-    python test_suite/run_tests.py --source sec      # SEC only
-    python test_suite/run_tests.py --source ch       # CH only
-    python test_suite/run_tests.py --company Apple   # substring match on name
-    python test_suite/run_tests.py --no-cache        # force ?refresh=true
+    python tests/run_tests.py
+    python tests/run_tests.py --base-url http://localhost:8000
+    python tests/run_tests.py --source sec      # SEC only
+    python tests/run_tests.py --source ch       # CH only
+    python tests/run_tests.py --company Apple   # substring match on name
+    python tests/run_tests.py --no-cache        # force ?refresh=true
 """
 
 from __future__ import annotations

@@ -82,6 +82,5 @@ src/
 ├── config.py               source config (Companies House, EDGAR, field lists)
 └── main.py                 FastAPI app
 
-Deployment: GCP e2-micro VM, Docker, branch `cloud-run`, Caddy for HTTPS (see the
-`deployment-vm` memory).
+Deployment: GCP e2-micro VM, Docker, branch `cloud-run`, Caddy for HTTPS (see README).
 ```
